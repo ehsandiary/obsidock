@@ -1,0 +1,92 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: shellcheck
+        run: shellcheck setup.sh
+
+      - name: Validate configs (compose, Prometheus, Alertmanager, Alloy, Caddy, dashboards)
+        run: make lint
+
+  smoke:
+    name: smoke test
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Generate .env
+        run: ./setup.sh --port 8080 --yes
+
+      - name: Start the stack
+        run: docker compose up -d --wait --wait-timeout 240
+
+      - name: Check every service
+        run: |
+          set -euo pipefail
+          set -a; . ./.env; set +a
+          base="http://localhost:8080"
+          auth="$ADMIN_USER:$ADMIN_PASSWORD"
+
+          echo "--- Grafana health"
+          curl -fsS "$base/api/health" | jq -e '.database == "ok"'
+
+          echo "--- Grafana datasources"
+          for ds in obsidock-prometheus obsidock-alertmanager; do
+            curl -fsS -u "$auth" "$base/api/datasources/uid/$ds/health" | jq -e '.status == "OK"'
+          done
+
+          echo "--- Grafana dashboards provisioned"
+          curl -fsS -u "$auth" "$base/api/search?tag=obsidock" | jq -e 'length >= 2'
+
+          echo "--- Basic auth is enforced on Prometheus"
+          code="$(curl -s -o /dev/null -w '%{http_code}' "$base/prometheus/-/ready")"
+          [ "$code" = "401" ] || { echo "expected 401, got $code"; exit 1; }
+
+          echo "--- Alertmanager ready"
+          curl -fsS -u "$auth" "$base/alertmanager/-/ready"
+
+          echo "--- Rules loaded"
+          curl -fsS -u "$auth" "$base/prometheus/api/v1/rules" | jq -e '[.data.groups[].rules[]] | length > 10'
+
+          q() { curl -fsS -u "$auth" --data-urlencode "query=$1" "$base/prometheus/api/v1/query" | jq -r '.data.result | length'; }
+
+          echo "--- Waiting for host, container and stack metrics"
+          for i in $(seq 1 30); do
+            host="$(q 'node_uname_info')"
+            cont="$(q 'container_last_seen{name=~"obsidock-.*"}')"
+            up="$(q 'up == 1')"
+            echo "try $i: host=$host containers=$cont targets_up=$up"
+            if [ "$host" -ge 1 ] && [ "$cont" -ge 5 ] && [ "$up" -ge 4 ]; then
+              echo "all good"; exit 0
+            fi
+            sleep 5
+          done
+          echo "metrics did not arrive in time"; exit 1
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+      - name: Clean up
+        if: always()
+        run: docker compose down -v
