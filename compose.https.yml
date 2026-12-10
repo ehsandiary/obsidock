@@ -1,0 +1,8 @@
+# Added automatically by setup.sh (COMPOSE_FILE in .env) when you give a domain.
+# Caddy gets a Let's Encrypt certificate, so ports 80 and 443 must be reachable.
+services:
+  caddy:
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"

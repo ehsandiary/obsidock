@@ -1,0 +1,64 @@
+# obsidock — Alertmanager
+#
+# Out of the box, alerts show up in the Alertmanager UI (/alertmanager/) and in
+# Grafana, but no notifications are sent. To get notified, uncomment ONE of the
+# receivers below, set it as `receiver` in the route, then run:  make reload
+#
+# Put secrets (bot tokens, webhook URLs) in files under config/alertmanager/secrets/,
+# which git ignores, and point to them with the *_file settings.
+
+route:
+  receiver: default
+  group_by: [alertname, host]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # `info` alerts stay in the UI only.
+    - matchers: ['severity="info"']
+      receiver: default
+
+inhibit_rules:
+  # When a whole host is gone, don't also page for everything on it.
+  - source_matchers: ['alertname="HostMetricsMissing"']
+    target_matchers: ['severity=~"warning|info"']
+    equal: [host]
+
+receivers:
+  - name: default
+
+  # --- Telegram ---------------------------------------------------------------
+  # 1. Create a bot with @BotFather, save the token in config/alertmanager/secrets/telegram_token
+  # 2. Get your chat id (e.g. from @userinfobot) and put it below
+  # - name: telegram
+  #   telegram_configs:
+  #     - bot_token_file: /etc/alertmanager/secrets/telegram_token
+  #       chat_id: 123456789
+  #       parse_mode: HTML
+  #       send_resolved: true
+
+  # --- Slack ------------------------------------------------------------------
+  # Save the incoming-webhook URL in config/alertmanager/secrets/slack_webhook
+  # - name: slack
+  #   slack_configs:
+  #     - api_url_file: /etc/alertmanager/secrets/slack_webhook
+  #       channel: "#alerts"
+  #       send_resolved: true
+  #       title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+  #       text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+
+  # --- Email ------------------------------------------------------------------
+  # - name: email
+  #   email_configs:
+  #     - to: you@example.com
+  #       from: obsidock@example.com
+  #       smarthost: smtp.example.com:587
+  #       auth_username: obsidock@example.com
+  #       auth_password_file: /etc/alertmanager/secrets/smtp_password
+  #       send_resolved: true
+
+  # --- Generic webhook (ntfy, Gotify bridges, n8n, your own app) --------------
+  # - name: webhook
+  #   webhook_configs:
+  #     - url_file: /etc/alertmanager/secrets/webhook_url
+  #       send_resolved: true

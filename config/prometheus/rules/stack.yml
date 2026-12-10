@@ -1,0 +1,30 @@
+# obsidock — alerts about the monitoring stack itself
+
+groups:
+  - name: obsidock-stack
+    rules:
+      - alert: StackTargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "obsidock service {{ $labels.job }} is down"
+          description: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})."
+
+      - alert: PrometheusRuleEvaluationFailures
+        expr: increase(prometheus_rule_evaluation_failures_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus rule evaluation is failing"
+          description: "Some alert or recording rules failed to evaluate. Check the Prometheus logs."
+
+      - alert: AlertmanagerNotificationsFailing
+        expr: increase(alertmanager_notifications_failed_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager cannot send notifications via {{ $labels.integration }}"
+          description: "Alerts are firing but notifications are failing. Check the receiver settings in config/alertmanager/alertmanager.yml."
+

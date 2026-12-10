@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: obsidock
+    folder: obsidock
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards/obsidock
+      foldersFromFilesStructure: false

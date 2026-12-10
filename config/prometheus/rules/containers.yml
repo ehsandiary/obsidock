@@ -1,0 +1,49 @@
+# obsidock — container alerts
+# Metrics come from Alloy's cAdvisor exporter. `name` is the container name.
+
+groups:
+  - name: obsidock-containers
+    rules:
+      - alert: ContainerDisappeared
+        # Was running 15 minutes ago, gone now. Fires after planned removals too;
+        # it resolves on its own once the old series age out.
+        expr: |
+          count by (host, name) (container_last_seen{name!=""} offset 15m)
+            unless
+          count by (host, name) (container_last_seen{name!=""})
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} on {{ $labels.host }} is gone"
+          description: "{{ $labels.name }} stopped or was removed in the last 15 minutes."
+
+      - alert: ContainerOomKilled
+        expr: increase(container_oom_events_total{name!=""}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} on {{ $labels.host }} was OOM-killed"
+          description: "{{ $labels.name }} hit its memory limit and the kernel killed a process inside it."
+
+      - alert: ContainerHighMemoryVsLimit
+        expr: |
+          100 * container_memory_working_set_bytes{name!=""}
+            / (container_spec_memory_limit_bytes{name!=""} > 0) > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} on {{ $labels.host }} near its memory limit"
+          description: "{{ $labels.name }} is using {{ $value | printf \"%.0f\" }}% of its memory limit."
+
+      - alert: ContainerHighCpuThrottling
+        expr: |
+          rate(container_cpu_cfs_throttled_periods_total{name!=""}[5m])
+            / rate(container_cpu_cfs_periods_total{name!=""}[5m]) > 0.5
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Container {{ $labels.name }} on {{ $labels.host }} is CPU-throttled"
+          description: "More than half of {{ $labels.name }}'s CPU periods are throttled. Consider raising its CPU limit."

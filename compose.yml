@@ -1,0 +1,169 @@
+# obsidock — central stack
+# Start:  ./setup.sh && docker compose up -d
+# Docs:   README.md
+
+name: obsidock
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+networks:
+  obsidock:
+    name: obsidock
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+  alloy_data:
+  caddy_data:
+  caddy_config:
+
+services:
+  # ---------------------------------------------------------------------------
+  # Collector: host metrics + container metrics, pushed to Prometheus
+  # ---------------------------------------------------------------------------
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: obsidock-alloy
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      OBSIDOCK_HOST: ${OBSIDOCK_HOST:-obsidock}
+      OBSIDOCK_REMOTE_WRITE_URL: http://prometheus:9090/prometheus/api/v1/write
+    # Needed by the cAdvisor and host (unix) exporters to read host resources.
+    privileged: true
+    pid: host
+    volumes:
+      - ./config/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /:/rootfs:ro,rslave
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks: [obsidock]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Metrics database
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: obsidock-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
+      - --web.external-url=${OBSIDOCK_URL:-http://localhost:8080}/prometheus/
+      - --web.route-prefix=/prometheus/
+      - --web.enable-lifecycle
+      - --web.enable-remote-write-receiver
+      - --web.enable-otlp-receiver
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks: [obsidock]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/prometheus/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Alert routing
+  # ---------------------------------------------------------------------------
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: obsidock-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=${OBSIDOCK_URL:-http://localhost:8080}/alertmanager/
+      - --web.route-prefix=/alertmanager/
+    volumes:
+      - ./config/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    networks: [obsidock]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9093/alertmanager/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Dashboards
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:13.3.0
+    container_name: obsidock-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run ./setup.sh first}
+      GF_SERVER_ROOT_URL: ${OBSIDOCK_URL:-http://localhost:8080}/
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/obsidock/host.json
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards/obsidock:ro
+      - grafana_data:/var/lib/grafana
+    networks: [obsidock]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Single entry point: HTTPS (or plain HTTP) + basic auth
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: obsidock-caddy
+    restart: unless-stopped
+    environment:
+      OBSIDOCK_SITE_ADDRESS: ${OBSIDOCK_SITE_ADDRESS:-:8080}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?run ./setup.sh first}
+    # HTTP mode publishes one port. HTTPS mode (a domain in OBSIDOCK_SITE_ADDRESS)
+    # adds 80/443 through compose.https.yml, which setup.sh enables via COMPOSE_FILE.
+    ports:
+      - "${OBSIDOCK_BIND:-0.0.0.0}:${OBSIDOCK_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [obsidock]
+    depends_on:
+      grafana:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging

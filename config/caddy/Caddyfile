@@ -1,0 +1,44 @@
+# obsidock entry point.
+#
+# OBSIDOCK_SITE_ADDRESS is set by setup.sh:
+#   ":8080"               plain HTTP on port 8080 (LAN, VPN, or behind your own proxy)
+#   "monitor.example.com" automatic HTTPS from Let's Encrypt
+#
+# Routes:
+#   /               Grafana (its own login)
+#   /prometheus/    Prometheus UI and API (basic auth)
+#   /alertmanager/  Alertmanager UI and API (basic auth)
+
+{
+	admin localhost:2019
+}
+
+{$OBSIDOCK_SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	@prometheus path /prometheus /prometheus/*
+	handle @prometheus {
+		basic_auth {
+			{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+		}
+		reverse_proxy prometheus:9090
+	}
+
+	@alertmanager path /alertmanager /alertmanager/*
+	handle @alertmanager {
+		basic_auth {
+			{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+		}
+		reverse_proxy alertmanager:9093
+	}
+
+	handle {
+		reverse_proxy grafana:3000
+	}
+}

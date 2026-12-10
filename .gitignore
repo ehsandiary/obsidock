@@ -1,0 +1,10 @@
+# secrets
+.env
+config/alertmanager/secrets/*
+!config/alertmanager/secrets/.gitkeep
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

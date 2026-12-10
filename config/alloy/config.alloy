@@ -1,0 +1,61 @@
+// obsidock — Grafana Alloy
+//
+// Collects host metrics (node_* names, same as node-exporter) and container
+// metrics (container_* names, same as cAdvisor) and pushes them to Prometheus.
+// The same file is used by the central stack and by agents on other hosts;
+// only the two environment variables differ:
+//   OBSIDOCK_HOST              label that identifies this machine in dashboards
+//   OBSIDOCK_REMOTE_WRITE_URL  where to push (central Prometheus)
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+// --- Host metrics -----------------------------------------------------------
+prometheus.exporter.unix "host" {
+  // The host's root filesystem is mounted read-only at /rootfs.
+  rootfs_path = "/rootfs"
+
+  filesystem {
+    fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fuse\\..*|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$"
+    mount_points_exclude = "^/(dev|proc|run|sys|snap|var/lib/docker|var/lib/containerd|var/lib/kubelet)($|/)"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.obsidock.receiver]
+}
+
+// --- Container metrics ------------------------------------------------------
+prometheus.exporter.cadvisor "containers" {
+  docker_host      = "unix:///var/run/docker.sock"
+  docker_only      = true
+  storage_duration = "5m"
+
+  // Keep label cardinality low: only the Compose project/service labels.
+  store_container_labels       = false
+  allowlisted_container_labels = [
+    "com.docker.compose.project",
+    "com.docker.compose.service",
+  ]
+}
+
+prometheus.scrape "containers" {
+  targets         = prometheus.exporter.cadvisor.containers.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.obsidock.receiver]
+}
+
+// --- Ship everything to Prometheus ------------------------------------------
+prometheus.remote_write "obsidock" {
+  endpoint {
+    url = sys.env("OBSIDOCK_REMOTE_WRITE_URL")
+  }
+
+  external_labels = {
+    host = sys.env("OBSIDOCK_HOST"),
+  }
+}
