@@ -86,9 +86,12 @@ OBSIDOCK_HOST="${OBSIDOCK_HOST:-$(hostname -s 2>/dev/null || hostname)}"
 if [ -n "$DOMAIN" ]; then
   SITE_ADDRESS="$DOMAIN"
   URL="https://$DOMAIN"
+  # Docker-published ports bypass ufw, so keep the plain-HTTP port local-only in HTTPS mode.
+  BIND="127.0.0.1"
   COMPOSE_FILE_LINE="COMPOSE_FILE=compose.yml:compose.https.yml"
 else
   SITE_ADDRESS=":8080"
+  BIND="0.0.0.0"
   ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   URL="http://${ip:-localhost}:$PORT"
   COMPOSE_FILE_LINE="# COMPOSE_FILE=compose.yml:compose.https.yml"
@@ -107,7 +110,7 @@ cat > .env <<EOF
 OBSIDOCK_URL=$URL
 OBSIDOCK_SITE_ADDRESS=$SITE_ADDRESS
 OBSIDOCK_HTTP_PORT=$PORT
-OBSIDOCK_BIND=0.0.0.0
+OBSIDOCK_BIND=$BIND
 $COMPOSE_FILE_LINE
 
 # --- credentials (Grafana login, and basic auth for /prometheus and /alertmanager) ---
