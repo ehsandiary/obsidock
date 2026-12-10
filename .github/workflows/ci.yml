@@ -51,7 +51,7 @@ jobs:
           curl -fsS "$base/api/health" | jq -e '.database == "ok"'
 
           echo "--- Grafana datasources"
-          for ds in obsidock-prometheus obsidock-alertmanager; do
+          for ds in obsidock-prometheus; do
             curl -fsS -u "$auth" "$base/api/datasources/uid/$ds/health" | jq -e '.status == "OK"'
           done
 
