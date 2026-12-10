@@ -113,6 +113,7 @@ jobs:
           OBSIDOCK_URL=http://obsidock-caddy:8080
           OBSIDOCK_AGENT_USER=$AGENT_USER
           OBSIDOCK_AGENT_PASSWORD=$AGENT_PASSWORD
+          OBSIDOCK_LOG_LEVEL=debug
           EOF
           docker compose -f agent.compose.yml --env-file agent.env up -d
           docker network connect obsidock obsidock-agent
@@ -139,8 +140,17 @@ jobs:
             sleep 5
           done
           echo "metrics from other servers did not arrive in time"
+          echo "=== agent container"
           docker ps -a --filter name=obsidock-agent --format '{{.Names}}: {{.Status}}'
-          docker logs --tail 50 obsidock-agent || true
+          echo "=== agent component health"
+          docker run --rm --network container:obsidock-agent alpine:3 \
+            wget -qO- http://127.0.0.1:12345/api/v0/web/components \
+            | jq -r '.[] | "\(.localID): \(.health.state) \(.health.message // "")"' || true
+          echo "=== agent scrape / send problems (debug log)"
+          docker logs obsidock-agent 2>&1 \
+            | grep -E 'Scrape failed|remote|level=(warn|error)' | tail -40 || true
+          echo "=== agent log tail"
+          docker logs --tail 15 obsidock-agent 2>&1 || true
           exit 1
 
       - name: Logs on failure

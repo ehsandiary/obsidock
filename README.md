@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Monitoring for Docker hosts that sets up in one command.</b></p>
+<p align="center"><b>Full-stack, open-source monitoring that runs as one Docker stack.</b></p>
 
 <p align="center">
   <a href="https://github.com/ehsandiary/obsidock/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ehsandiary/obsidock/actions/workflows/ci.yml/badge.svg"></a>
@@ -14,9 +14,7 @@
 
 ---
 
-Host and container metrics, alerts and dashboards, all open source.
-
-obsidock is a modern take on [dockprom](https://github.com/stefanprodan/dockprom): the same idea (Prometheus + Grafana in Docker Compose), rebuilt on current tools, with the manual setup steps removed.
+Metrics, dashboards and alerts for your servers and containers, set up in one command. Everything runs in Docker Compose, and every component is open source.
 
 ```bash
 git clone https://github.com/ehsandiary/obsidock.git && cd obsidock
@@ -67,7 +65,7 @@ Nothing else is published: Prometheus, Alertmanager, Grafana and Alloy are only 
 
 Every server you add shows up in the same dashboards (pick it in the **Host** menu) and gets the same alerts. Choose one option per server:
 
-| | **Agent** (push, recommended) | **Exporters** (pull, dockprom-style) |
+| | **Agent** (push, recommended) | **Exporters** (pull, classic) |
 |---|---|---|
 | Runs on the server | 1 container: Grafana Alloy | 2 containers: node-exporter + cAdvisor |
 | Network | Server → obsidock over **HTTPS** (443) | obsidock → server on **9100 + 9338** |
@@ -175,7 +173,9 @@ Everything is in `.env` (written by `setup.sh`; see `.env.example` for every set
 | `OBSIDOCK_HOST` | machine hostname | Name of this host in dashboards and alerts |
 | `PROMETHEUS_RETENTION_TIME` | `15d` | How long metrics are kept |
 
-## Coming from dockprom
+## Migrating from dockprom
+
+If you run [dockprom](https://github.com/stefanprodan/dockprom) today, this is what changes:
 
 | dockprom | obsidock |
 |---|---|
@@ -192,6 +192,10 @@ Everything is in `.env` (written by `setup.sh`; see `.env.example` for every set
 - [ ] Logs with Loki (`--profile logs`)
 - [ ] Prebuilt images on Docker Hub (`diary/obsidock-*`), multi-arch and signed
 - [ ] Traces with Tempo, uptime checks with blackbox-exporter
+
+## Acknowledgements
+
+The idea of a ready-made monitoring stack in Docker Compose owes a lot to [dockprom](https://github.com/stefanprodan/dockprom) by Stefan Prodan. obsidock is a separate project written from scratch and shares no code with it.
 
 ## License
 

@@ -9,12 +9,14 @@
 //   OBSIDOCK_REMOTE_WRITE_URL  https://<your obsidock>/prometheus/api/v1/write
 //   OBSIDOCK_AGENT_USER        agent login from the central .env (AGENT_USER)
 //   OBSIDOCK_AGENT_PASSWORD    agent password from the central .env (AGENT_PASSWORD)
+//   OBSIDOCK_LOG_LEVEL         optional: warn (default), info or debug
+//                              (debug shows failed scrapes, which are silent otherwise)
 //
 // If the central server is unreachable, Alloy keeps data in its write-ahead log
 // (alloy_data volume) and sends it once the connection is back.
 
 logging {
-  level  = "warn"
+  level  = coalesce(sys.env("OBSIDOCK_LOG_LEVEL"), "warn")
   format = "logfmt"
 }
 
