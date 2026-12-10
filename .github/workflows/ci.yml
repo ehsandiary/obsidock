@@ -86,7 +86,9 @@ jobs:
       - name: Other servers (agent push and exporters pull)
         run: |
           set -euo pipefail
-          set -a; . ./.env; set +a
+          # Load the central .env WITHOUT exporting it: exported OBSIDOCK_URL/OBSIDOCK_HOST
+          # would override agent.env (Compose gives shell variables priority).
+          . ./.env
           base="http://localhost:8080"
           auth="$ADMIN_USER:$ADMIN_PASSWORD"
           q() { curl -fsS -u "$auth" --data-urlencode "query=$1" "$base/prometheus/api/v1/query" | jq -r '.data.result | length'; }
