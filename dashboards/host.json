@@ -496,41 +496,41 @@
           "refId": "A",
           "expr": "node_load1{host=\"$host\"}",
           "legendFormat": "1m",
-          "range": false,
-          "instant": "A"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "B",
           "expr": "node_load5{host=\"$host\"}",
           "legendFormat": "5m",
-          "range": false,
-          "instant": "B"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "C",
           "expr": "node_load15{host=\"$host\"}",
           "legendFormat": "15m",
-          "range": false,
-          "instant": "C"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "D",
           "expr": "count(node_cpu_seconds_total{host=\"$host\",mode=\"idle\"})",
           "legendFormat": "cores",
-          "range": false,
-          "instant": "D"
+          "range": true,
+          "instant": false
         }
       ],
       "options": {
@@ -595,41 +595,41 @@
           "refId": "A",
           "expr": "node_memory_MemTotal_bytes{host=\"$host\"} - node_memory_MemAvailable_bytes{host=\"$host\"}",
           "legendFormat": "used",
-          "range": false,
-          "instant": "A"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "B",
           "expr": "node_memory_Cached_bytes{host=\"$host\"} + node_memory_Buffers_bytes{host=\"$host\"}",
           "legendFormat": "cache + buffers",
-          "range": false,
-          "instant": "B"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "C",
           "expr": "node_memory_MemAvailable_bytes{host=\"$host\"}",
           "legendFormat": "available",
-          "range": false,
-          "instant": "C"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "D",
           "expr": "node_memory_SwapTotal_bytes{host=\"$host\"} - node_memory_SwapFree_bytes{host=\"$host\"}",
           "legendFormat": "swap used",
-          "range": false,
-          "instant": "D"
+          "range": true,
+          "instant": false
         }
       ],
       "options": {
@@ -777,19 +777,19 @@
           "refId": "A",
           "expr": "rate(node_disk_read_bytes_total{host=\"$host\"}[$__rate_interval])",
           "legendFormat": "{{device}} read",
-          "range": false,
-          "instant": "A"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "B",
           "expr": "rate(node_disk_written_bytes_total{host=\"$host\"}[$__rate_interval])",
           "legendFormat": "{{device}} write",
-          "range": false,
-          "instant": "B"
+          "range": true,
+          "instant": false
         }
       ],
       "options": {
@@ -922,19 +922,19 @@
           "refId": "A",
           "expr": "rate(node_network_receive_bytes_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]) * 8",
           "legendFormat": "{{device}} in",
-          "range": false,
-          "instant": "A"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "B",
           "expr": "rate(node_network_transmit_bytes_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]) * 8",
           "legendFormat": "{{device}} out",
-          "range": false,
-          "instant": "B"
+          "range": true,
+          "instant": false
         }
       ],
       "options": {
@@ -999,19 +999,19 @@
           "refId": "A",
           "expr": "rate(node_network_receive_errs_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]) + rate(node_network_transmit_errs_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval])",
           "legendFormat": "{{device}} errors",
-          "range": false,
-          "instant": "A"
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "obsidock-prometheus"
           },
-          "refId": "A",
+          "refId": "B",
           "expr": "rate(node_network_receive_drop_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]) + rate(node_network_transmit_drop_total{host=\"$host\",device!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval])",
           "legendFormat": "{{device}} drops",
-          "range": false,
-          "instant": "B"
+          "range": true,
+          "instant": false
         }
       ],
       "options": {
