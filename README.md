@@ -33,6 +33,7 @@ docker compose up -d
 ## Requirements
 
 - Linux host with Docker Engine 24+ and the Compose plugin 2.20+
+- `git`, and `make` for the helper commands (`sudo apt install -y git make`)
 - About 1 GB RAM free for the stack
 - For HTTPS: a domain whose DNS points to the server, and ports 80/443 open
 
