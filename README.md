@@ -1,6 +1,20 @@
-# obsidock
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo-horizontal-dark.svg">
+    <img alt="obsidock" src="branding/logo-horizontal.svg" width="420">
+  </picture>
+</p>
 
-**Monitoring for Docker hosts that sets up in one command.** Host and container metrics, alerts and dashboards, all open source.
+<p align="center"><b>Monitoring for Docker hosts that sets up in one command.</b></p>
+
+<p align="center">
+  <a href="https://github.com/ehsandiary/obsidock/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ehsandiary/obsidock/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+</p>
+
+---
+
+Host and container metrics, alerts and dashboards, all open source.
 
 obsidock is a modern take on [dockprom](https://github.com/stefanprodan/dockprom): the same idea (Prometheus + Grafana in Docker Compose), rebuilt on current tools, with the manual setup steps removed.
 
