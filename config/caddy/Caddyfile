@@ -10,7 +10,7 @@
 #   /alertmanager/  Alertmanager UI and API (basic auth)
 
 {
-	admin localhost:2019
+	admin 127.0.0.1:2019
 }
 
 {$OBSIDOCK_SITE_ADDRESS} {
