@@ -5,6 +5,7 @@
 #   ./setup.sh --domain mon.example.com HTTPS with Let's Encrypt, no questions
 #   ./setup.sh --port 8080 --yes        plain HTTP on port 8080, no questions
 #   ./setup.sh --force                  overwrite an existing .env
+#   ./setup.sh --add-agent              add agent credentials to an existing .env
 #
 # Environment overrides: ADMIN_USER, ADMIN_PASSWORD, OBSIDOCK_HOST.
 
@@ -17,6 +18,7 @@ DOMAIN=""
 PORT="8080"
 ASSUME_YES=0
 FORCE=0
+ADD_AGENT=0
 
 c_bold=$'\e[1m'; c_green=$'\e[32m'; c_yellow=$'\e[33m'; c_red=$'\e[31m'; c_off=$'\e[0m'
 [ -t 1 ] || { c_bold=""; c_green=""; c_yellow=""; c_red=""; c_off=""; }
@@ -25,7 +27,7 @@ info() { printf '%s\n' "${c_green}==>${c_off} $*"; }
 warn() { printf '%s\n' "${c_yellow}warning:${c_off} $*" >&2; }
 die()  { printf '%s\n' "${c_red}error:${c_off} $*" >&2; exit 1; }
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,6 +35,7 @@ while [ $# -gt 0 ]; do
     --port)   PORT="${2:-}"; shift 2 ;;
     -y|--yes) ASSUME_YES=1; shift ;;
     -f|--force) FORCE=1; shift ;;
+    --add-agent) ADD_AGENT=1; shift ;;
     -h|--help) usage ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
@@ -48,6 +51,45 @@ compose_major="${compose_version%%.*}"
 compose_minor="$(echo "$compose_version" | cut -d. -f2)"
 if [ "${compose_major:-0}" -lt 2 ] || { [ "$compose_major" -eq 2 ] && [ "${compose_minor:-0}" -lt 20 ]; }; then
   die "Docker Compose $compose_version is too old; obsidock needs 2.20 or newer"
+fi
+
+gen_password() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-24}" || true; }
+
+hash_password() {
+  local h
+  h="$(docker run --rm "$CADDY_IMAGE" caddy hash-password --plaintext "$1" | tr -d '\r\n')"
+  [[ "$h" == \$2* ]] || die "could not hash the password (got: $h)"
+  printf '%s' "$h"
+}
+
+print_agent_help() {
+  echo
+  echo "  ${c_bold}Agent login (write-only, for other servers):${c_off}"
+  echo "    OBSIDOCK_AGENT_USER=$AGENT_USER"
+  echo "    OBSIDOCK_AGENT_PASSWORD=$AGENT_PASSWORD"
+  echo "  Put these in agent.env on each server you want to monitor (see README)."
+}
+
+# --- add agent credentials to an existing install ------------------------------
+if [ "$ADD_AGENT" -eq 1 ]; then
+  [ -f .env ] || die "no .env yet: run ./setup.sh first (it creates agent credentials too)"
+  if grep -q '^AGENT_PASSWORD_HASH=' .env; then
+    die ".env already has agent credentials (AGENT_USER / AGENT_PASSWORD in .env)"
+  fi
+  AGENT_USER="${AGENT_USER:-agent}"
+  AGENT_PASSWORD="$(gen_password 32)"
+  info "Hashing the agent password with $CADDY_IMAGE"
+  AGENT_PASSWORD_HASH="$(hash_password "$AGENT_PASSWORD")"
+  cat >> .env <<EOF
+
+# --- agent login: write-only, used by agents on other servers (added $(date -u +%Y-%m-%d)) ---
+AGENT_USER=$AGENT_USER
+AGENT_PASSWORD='$AGENT_PASSWORD'
+AGENT_PASSWORD_HASH='$AGENT_PASSWORD_HASH'
+EOF
+  info "Added agent credentials to .env. Apply them with: docker compose up -d caddy"
+  print_agent_help
+  exit 0
 fi
 
 if [ -f .env ] && [ "$FORCE" -ne 1 ]; then
@@ -76,7 +118,7 @@ fi
 # --- values --------------------------------------------------------------------
 ADMIN_USER="${ADMIN_USER:-admin}"
 if [ -z "${ADMIN_PASSWORD:-}" ]; then
-  ADMIN_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 || true)"
+  ADMIN_PASSWORD="$(gen_password 24)"
 fi
 [ "${#ADMIN_PASSWORD}" -ge 12 ] || die "ADMIN_PASSWORD must be at least 12 characters"
 case "$ADMIN_PASSWORD" in *"'"*) die "ADMIN_PASSWORD must not contain a single quote" ;; esac
@@ -97,9 +139,12 @@ else
   COMPOSE_FILE_LINE="# COMPOSE_FILE=compose.yml:compose.https.yml"
 fi
 
-info "Hashing the admin password with $CADDY_IMAGE"
-ADMIN_PASSWORD_HASH="$(docker run --rm "$CADDY_IMAGE" caddy hash-password --plaintext "$ADMIN_PASSWORD" | tr -d '\r\n')"
-[[ "$ADMIN_PASSWORD_HASH" == \$2* ]] || die "could not hash the password (got: $ADMIN_PASSWORD_HASH)"
+AGENT_USER="${AGENT_USER:-agent}"
+AGENT_PASSWORD="$(gen_password 32)"
+
+info "Hashing passwords with $CADDY_IMAGE"
+ADMIN_PASSWORD_HASH="$(hash_password "$ADMIN_PASSWORD")"
+AGENT_PASSWORD_HASH="$(hash_password "$AGENT_PASSWORD")"
 
 # --- write .env ----------------------------------------------------------------
 umask 077
@@ -117,6 +162,11 @@ $COMPOSE_FILE_LINE
 ADMIN_USER=$ADMIN_USER
 ADMIN_PASSWORD='$ADMIN_PASSWORD'
 ADMIN_PASSWORD_HASH='$ADMIN_PASSWORD_HASH'
+
+# --- agent login: write-only, used by agents on other servers ---
+AGENT_USER=$AGENT_USER
+AGENT_PASSWORD='$AGENT_PASSWORD'
+AGENT_PASSWORD_HASH='$AGENT_PASSWORD_HASH'
 
 # --- this machine ---
 OBSIDOCK_HOST=$OBSIDOCK_HOST
@@ -136,6 +186,7 @@ echo "  ${c_bold}Prometheus:${c_off} $URL/prometheus/"
 echo "  ${c_bold}Alertmanager:${c_off} $URL/alertmanager/"
 echo "  ${c_bold}User:${c_off}      $ADMIN_USER"
 echo "  ${c_bold}Password:${c_off}  $ADMIN_PASSWORD"
+print_agent_help
 echo
 if [ "$FORCE" -eq 1 ] && docker volume inspect obsidock_grafana_data >/dev/null 2>&1; then
   warn "Grafana already has a stored password. After 'docker compose up -d', run: make grafana-password"

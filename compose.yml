@@ -76,6 +76,9 @@ services:
       - ./config/prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus
     networks: [obsidock]
+    # Lets targets files point at exporters on this same machine (host.docker.internal:9100).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/prometheus/-/ready"]
       interval: 10s
@@ -151,6 +154,9 @@ services:
       OBSIDOCK_SITE_ADDRESS: ${OBSIDOCK_SITE_ADDRESS:-:8080}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?run ./setup.sh first}
+      # Write-only login used by agents on other servers (see README, "Monitoring other servers").
+      AGENT_USER: ${AGENT_USER:-agent}
+      AGENT_PASSWORD_HASH: ${AGENT_PASSWORD_HASH:?run ./setup.sh --add-agent (adds agent credentials to .env)}
     # HTTP mode publishes one port. HTTPS mode (a domain in OBSIDOCK_SITE_ADDRESS)
     # adds 80/443 through compose.https.yml, which setup.sh enables via COMPOSE_FILE.
     ports:

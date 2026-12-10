@@ -3,14 +3,14 @@
 groups:
   - name: obsidock-stack
     rules:
-      - alert: StackTargetDown
+      - alert: TargetDown
         expr: up == 0
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "obsidock service {{ $labels.job }} is down"
-          description: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})."
+          summary: "Cannot scrape {{ $labels.job }} on {{ with $labels.host }}{{ . }}{{ else }}{{ $labels.instance }}{{ end }}"
+          description: "Prometheus cannot reach {{ $labels.instance }} (job {{ $labels.job }}). For exporters, check the service and the firewall on that server."
 
       - alert: PrometheusRuleEvaluationFailures
         expr: increase(prometheus_rule_evaluation_failures_total[5m]) > 0

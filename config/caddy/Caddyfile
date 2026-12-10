@@ -6,7 +6,9 @@
 #
 # Routes:
 #   /               Grafana (its own login)
-#   /prometheus/    Prometheus UI and API (basic auth)
+#   /prometheus/    Prometheus UI and API (basic auth, admin login)
+#                   ...except the push endpoints (remote write, OTLP), which
+#                   also accept the write-only agent login
 #   /alertmanager/  Alertmanager UI and API (basic auth)
 
 {
@@ -24,9 +26,18 @@
 
 	@prometheus path /prometheus /prometheus/*
 	handle @prometheus {
-		basic_auth {
+		# Agents may only push metrics. Everything else needs the admin login.
+		@push path /prometheus/api/v1/write /prometheus/api/v1/otlp/*
+		basic_auth @push {
+			{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+			{$AGENT_USER} {$AGENT_PASSWORD_HASH}
+		}
+
+		@not_push not path /prometheus/api/v1/write /prometheus/api/v1/otlp/*
+		basic_auth @not_push {
 			{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
 		}
+
 		reverse_proxy prometheus:9090
 	}
 

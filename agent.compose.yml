@@ -1,0 +1,48 @@
+# obsidock agent — run this on each server you want to monitor (push mode).
+#
+#   cp agent.env.example agent.env     # fill in the 4 values
+#   docker compose -f agent.compose.yml --env-file agent.env up -d
+#
+# Sends host + container metrics over HTTPS to your central obsidock.
+# Opens no ports on this server.
+
+name: obsidock-agent
+
+volumes:
+  alloy_data:
+
+services:
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: obsidock-agent
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/agent.alloy
+    environment:
+      OBSIDOCK_HOST: ${OBSIDOCK_HOST:?set OBSIDOCK_HOST in agent.env}
+      OBSIDOCK_REMOTE_WRITE_URL: ${OBSIDOCK_URL:?set OBSIDOCK_URL in agent.env}/prometheus/api/v1/write
+      OBSIDOCK_AGENT_USER: ${OBSIDOCK_AGENT_USER:-agent}
+      OBSIDOCK_AGENT_PASSWORD: ${OBSIDOCK_AGENT_PASSWORD:?set OBSIDOCK_AGENT_PASSWORD in agent.env}
+    # Needed by the cAdvisor and host (unix) exporters to read host resources.
+    privileged: true
+    pid: host
+    volumes:
+      - ./config/alloy/agent.alloy:/etc/alloy/agent.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /:/rootfs:ro,rslave
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    # Lets OBSIDOCK_URL point at an obsidock on this same machine (testing, CI).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

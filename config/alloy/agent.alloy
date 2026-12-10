@@ -1,0 +1,70 @@
+// obsidock — agent for other servers (push mode)
+//
+// Same collection as the central config.alloy (host metrics with node_* names,
+// container metrics with container_* names), but pushed over HTTPS to the
+// central obsidock with the write-only agent login.
+//
+// Settings come from agent.env:
+//   OBSIDOCK_HOST              name of this server in dashboards and alerts
+//   OBSIDOCK_REMOTE_WRITE_URL  https://<your obsidock>/prometheus/api/v1/write
+//   OBSIDOCK_AGENT_USER        agent login from the central .env (AGENT_USER)
+//   OBSIDOCK_AGENT_PASSWORD    agent password from the central .env (AGENT_PASSWORD)
+//
+// If the central server is unreachable, Alloy keeps data in its write-ahead log
+// (alloy_data volume) and sends it once the connection is back.
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+// --- Host metrics -----------------------------------------------------------
+prometheus.exporter.unix "host" {
+  rootfs_path = "/rootfs"
+
+  filesystem {
+    fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fuse\\..*|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$"
+    mount_points_exclude = "^/(dev|proc|run|sys|snap|var/lib/docker|var/lib/containerd|var/lib/kubelet)($|/)"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// --- Container metrics ------------------------------------------------------
+prometheus.exporter.cadvisor "containers" {
+  docker_host      = "unix:///var/run/docker.sock"
+  docker_only      = true
+  storage_duration = "5m"
+
+  store_container_labels       = false
+  allowlisted_container_labels = [
+    "com.docker.compose.project",
+    "com.docker.compose.service",
+  ]
+}
+
+prometheus.scrape "containers" {
+  targets         = prometheus.exporter.cadvisor.containers.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// --- Push to the central obsidock -------------------------------------------
+prometheus.remote_write "central" {
+  endpoint {
+    url = sys.env("OBSIDOCK_REMOTE_WRITE_URL")
+
+    basic_auth {
+      username = sys.env("OBSIDOCK_AGENT_USER")
+      password = sys.env("OBSIDOCK_AGENT_PASSWORD")
+    }
+  }
+
+  external_labels = {
+    host = sys.env("OBSIDOCK_HOST"),
+  }
+}

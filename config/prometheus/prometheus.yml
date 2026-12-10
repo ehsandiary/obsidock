@@ -1,8 +1,10 @@
 # obsidock — Prometheus
 #
-# Host and container metrics are NOT scraped here: Alloy collects them and
-# pushes them in with remote_write (same path for local and remote hosts).
-# Prometheus only scrapes the stack's own services.
+# Host and container metrics arrive in two ways:
+#   - push: Alloy (this server's own, and agents on other servers) sends them
+#     with remote_write. Nothing to configure here.
+#   - pull: servers running exporters.compose.yml (node-exporter + cAdvisor)
+#     are scraped from the files in targets/ (see targets/example.yml.sample).
 #
 # Reload after editing:  make reload
 
@@ -37,3 +39,10 @@ scrape_configs:
   - job_name: alloy
     static_configs:
       - targets: ["alloy:12345"]
+
+  # Servers running exporters.compose.yml. Each target needs a `host` label.
+  # Files are re-read automatically; no reload needed.
+  - job_name: exporters
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/*.yml"]
+        refresh_interval: 30s

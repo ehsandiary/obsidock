@@ -1,0 +1,17 @@
+# Servers monitored with exporters.compose.yml (pull mode).
+#
+# Copy to e.g. production.yml in this folder and edit. Prometheus picks up
+# changes within 30 seconds, no restart needed. Files here are git-ignored.
+#
+# `host` is the name shown in dashboards and alerts. Use the same name you
+# would give that server as OBSIDOCK_HOST.
+#
+# For exporters on the obsidock server itself, use host.docker.internal.
+
+- targets: ["10.0.0.11:9100", "10.0.0.11:9338"]   # node-exporter, cAdvisor
+  labels:
+    host: web-1
+
+- targets: ["10.0.0.12:9100", "10.0.0.12:9338"]
+  labels:
+    host: db-1

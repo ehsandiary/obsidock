@@ -8,3 +8,7 @@ config/alertmanager/secrets/*
 .idea/
 .DS_Store
 Thumbs.db
+
+# per-server agent settings and Prometheus targets (contain hostnames/passwords)
+agent.env
+config/prometheus/targets/*.yml

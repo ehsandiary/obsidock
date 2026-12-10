@@ -1,0 +1,63 @@
+# obsidock exporters — the classic dockprom-style option (pull mode).
+#
+# Run this on each server you want to monitor:
+#   docker compose -f exporters.compose.yml up -d
+# then list the server in config/prometheus/targets/ on the central obsidock.
+#
+# Both exporters use the host network, so your host firewall (iptables/ufw INPUT
+# rules) applies to them. Allow ONLY your obsidock server's IP to reach:
+#   9100/tcp  node-exporter  (host metrics)
+#   9338/tcp  cAdvisor       (container metrics)
+#
+# Optional settings (environment or a .env file next to this one):
+#   EXPORTERS_LISTEN_IP  bind to one address, e.g. a private VLAN IP (default: all)
+#   NODE_EXPORTER_PORT   default 9100
+#   CADVISOR_PORT        default 9338
+
+name: obsidock-exporters
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: obsidock-node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=${EXPORTERS_LISTEN_IP:-}:${NODE_EXPORTER_PORT:-9100}
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fuse\..*|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$$
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|snap|var/lib/docker|var/lib/containerd|var/lib/kubelet)($$|/)
+    volumes:
+      - /:/host:ro,rslave
+    logging: *default-logging
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:0.61.1
+    container_name: obsidock-cadvisor
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    devices:
+      - /dev/kmsg
+    command:
+      - --listen_ip=${EXPORTERS_LISTEN_IP:-}
+      - --port=${CADVISOR_PORT:-9338}
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,sched,tcp,udp,hugetlb,referenced_memory,cpu_topology,resctrl
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    logging: *default-logging
