@@ -442,6 +442,8 @@ pv = os.path.join(os.path.dirname(am_local), "preview")
 os.makedirs(pv, exist_ok=True)
 for name, text in (("telegram.tmpl", TG_MESSAGE), ("slack-title.tmpl", SLACK_TITLE), ("slack-text.tmpl", SLACK_TEXT)):
     open(os.path.join(pv, name), "w").write(text)
+# amtool requires --template.glob; give it a file with nothing in it.
+open(os.path.join(pv, "empty.glob.tmpl"), "w").write('{{ define "obsidock.empty" }}{{ end }}\n')
 PY
 }
 
@@ -593,11 +595,12 @@ notify_status() {
 notify_preview() {
   need_service alertmanager
   local f
-  [ -f "$AM_DIR/preview/telegram.tmpl" ] || render
+  [ -f "$AM_DIR/preview/empty.glob.tmpl" ] || render
   for f in telegram slack-title slack-text; do
     [ -f "$AM_DIR/preview/$f.tmpl" ] || continue
     echo "${c_bold}--- $f (sample data)${c_off}"
     docker compose exec -T alertmanager amtool template render \
+      --template.glob=/etc/alertmanager/preview/empty.glob.tmpl \
       --template.text="$(cat "$AM_DIR/preview/$f.tmpl")" \
       || die "the $f template has an error"
     echo
