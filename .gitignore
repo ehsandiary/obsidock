@@ -17,3 +17,4 @@ config/prometheus/targets/*.yml
 config/alertmanager/alertmanager.local.yml
 config/alertmanager/alertmanager.local.yml.invalid
 config/alertmanager/notify.env
+config/alertmanager/routes.tsv

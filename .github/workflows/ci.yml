@@ -21,10 +21,32 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: shellcheck
-        run: shellcheck -S warning setup.sh obsidock
+        run: shellcheck -S warning setup.sh obsidock scripts/*.sh
 
       - name: Validate configs (compose, Prometheus, Alertmanager, Alloy, Caddy, dashboards)
         run: make lint
+
+  install-script:
+    name: install script
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install node_exporter with firewall rules, twice (must not duplicate rules)
+        run: |
+          set -euo pipefail
+          sudo bash scripts/install-node-exporter.sh --allow 127.0.0.1 --allow 10.255.0.1 --yes
+          before="$(sudo iptables -S | grep -c 'node_exporter')"
+          sudo bash scripts/install-node-exporter.sh --allow 127.0.0.1 --allow 10.255.0.1 --yes
+          after="$(sudo iptables -S | grep -c 'node_exporter')"
+          echo "node_exporter rules: $before -> $after"
+          [ "$before" = "$after" ] || { echo "rules were duplicated"; exit 1; }
+          sudo iptables -S INPUT | grep node_exporter
+          systemctl is-active node_exporter
+          /usr/local/bin/node_exporter --version | head -1
+          curl -fsS http://127.0.0.1:9100/metrics | grep -q '^node_uname_info'
+          echo "node_exporter answers on 127.0.0.1 (an allowed IP)"
 
   smoke:
     name: smoke test
@@ -176,6 +198,21 @@ jobs:
           o notify status | tee /tmp/status.txt
           grep -q 'Telegram: .*on' /tmp/status.txt && grep -q 'Slack: .*on' /tmp/status.txt
           docker compose exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.local.yml
+          echo "--- notify routes: check where alerts would go, with Alertmanager's own router"
+          o notify route add ci-team --hosts ci.example.com,ci-db --telegram-chat -1001234567890
+          o notify route add ci-copy --hosts ci-copy.example.com --telegram-chat -1009876543210 --also-default
+          rt() { docker compose exec -T alertmanager amtool config routes test \
+                   --config.file=/etc/alertmanager/alertmanager.local.yml "$@" | tail -1; }
+          [ "$(rt host=ci.example.com severity=warning)" = "route-ci-team" ]
+          [ "$(rt host=ci-db severity=critical)" = "route-ci-team" ]
+          [ "$(rt host=ciXexample.com severity=warning)" = "team" ]          # dot is literal, not "any char"
+          [ "$(rt host=ci-copy.example.com severity=warning)" = "route-ci-copy,team" ]
+          [ "$(rt host=other severity=warning)" = "team" ]
+          [ "$(rt host=ci.example.com severity=info)" = "default" ]
+          o notify route remove ci-copy
+          o notify route remove ci-team
+          echo "routing OK"
+
           o notify test
           sleep 2
           docker compose exec -T alertmanager amtool alert query alertname=ObsidockTest \

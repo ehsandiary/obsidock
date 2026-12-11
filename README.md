@@ -159,6 +159,14 @@ By default, alerts show in Alertmanager and Grafana but aren't sent anywhere. Tu
 - **Telegram chat ID:** your user ID (message @userinfobot), or a group ID like `-1001234567890` with the bot added to the group.
 - Secrets go to `config/alertmanager/secrets/` and settings to `config/alertmanager/alertmanager.local.yml`, both git-ignored, so `git pull` never conflicts with them.
 - Firing and resolved messages are both sent. `info` alerts stay in the UI only.
+- **Different groups for different servers:** route alerts by host. Matching hosts go only to that destination (add `--also-default` to copy the default ones too):
+  ```bash
+  ./obsidock notify route add shop --hosts shop-1.example.com,shop-db --telegram-chat -1001234567890
+  ./obsidock notify route add web --hosts web-1 --slack-webhook https://hooks.slack.com/services/...
+  ./obsidock notify test --host shop-1.example.com      # check it lands in the right group
+  ./obsidock notify route list
+  ```
+  The same bot can post in several groups (add it to each group). Use `--telegram-token` for a different bot.
 - Other receivers (email, webhooks): copy `alertmanager.yml` to `alertmanager.local.yml`, edit that copy, then `docker compose restart alertmanager`.
 
 ## Everyday commands
