@@ -34,10 +34,10 @@ It shows the plan and asks before changing anything. Every rule is added only if
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ehsandiary/obsidock/main/scripts/install-node-exporter.sh -o /tmp/install-node-exporter.sh
 less /tmp/install-node-exporter.sh                       # read it first
-sudo bash /tmp/install-node-exporter.sh --allow OBSIDOCK_IP
+sudo bash /tmp/install-node-exporter.sh                  # asks for your obsidock server's IP
 ```
 
-Add `--allow OLD_MONITOR_IP` while an old monitor still scrapes the server. Options: `--version`, `--port`, `--no-firewall`, `--yes`, `--help`.
+Or pass the IPs directly: `--allow OBSIDOCK_IP --allow OLD_MONITOR_IP` (keep the old monitor's IP while it still scrapes the server). On servers behind a cloud firewall, use `--no-firewall` (see [Cloud firewalls](#cloud-firewalls-gcp-aws-hetzner)). Other options: `--version`, `--port`, `--yes`, `--help`.
 
 ### By hand
 
@@ -139,6 +139,22 @@ docker compose -f exporters.compose.yml up -d
 ## Firewall
 
 Exporters have no login, so **only your obsidock server may reach them**. Use 9100, plus 9338 if cAdvisor runs.
+
+### Cloud firewalls (GCP, AWS, Hetzner)
+
+If the provider's firewall already protects the server, use it instead of iptables. Run the install script with `--no-firewall`, and allow only your obsidock server's IP in the cloud firewall:
+
+- **GCP:** a VPC firewall rule, ingress, `tcp:9100` (and `tcp:9338` for cAdvisor), **source range** `OBSIDOCK_IP/32`, applied to a **target tag** such as `node-exporter`. Tag each server to monitor.
+  ```bash
+  gcloud compute firewall-rules list --filter="targetTags:node-exporter" \
+    --format="table(name,direction,sourceRanges.list(),allowed[].map().firewall_rule().list())"
+  gcloud compute firewall-rules update RULE_NAME --source-ranges=OBSIDOCK_IP/32,OLD_MONITOR_IP/32
+  ```
+  `--source-ranges` replaces the whole list, so include every IP that should stay.
+- **AWS:** a security-group inbound rule, TCP 9100, source `OBSIDOCK_IP/32`.
+- **Hetzner Cloud:** a firewall rule, inbound TCP 9100, source `OBSIDOCK_IP/32`.
+
+A cloud firewall is enforced before traffic reaches the server, so Docker can't bypass it and the server's own iptables can stay empty. Never allow `0.0.0.0/0` on these ports.
 
 ### iptables, rules in INPUT
 

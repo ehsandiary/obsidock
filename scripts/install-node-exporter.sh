@@ -2,7 +2,9 @@
 # obsidock: install or upgrade node_exporter on a Linux server (no Docker needed),
 # and allow only your monitoring server(s) to reach it on port 9100.
 #
-#   sudo bash install-node-exporter.sh --allow 84.32.55.108 [--allow 5.161.139.227] [--yes]
+#   sudo bash install-node-exporter.sh                       # asks for your obsidock server's IP
+#   sudo bash install-node-exporter.sh --allow 203.0.113.10 [--allow 198.51.100.20] [--yes]
+#   sudo bash install-node-exporter.sh --no-firewall         # a cloud firewall already protects 9100
 #
 # What it does (it shows the plan and asks before changing anything):
 #   1. node_exporter: downloads the release, verifies its checksum, installs it to
@@ -19,7 +21,9 @@
 #   --allow IP        monitoring server allowed on 9100 (repeat for several)
 #   --version X.Y.Z   node_exporter version (default below)
 #   --port N          listen port (default 9100)
-#   --no-firewall     only install/upgrade node_exporter
+#   --no-firewall     only install/upgrade node_exporter. Use this when a cloud firewall
+#                     (GCP VPC firewall, AWS security group, Hetzner firewall...) already
+#                     limits port 9100 to your monitoring server.
 #   --yes             don't ask for confirmation
 
 set -euo pipefail
@@ -32,7 +36,7 @@ ASSUME_YES=0
 
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,7 +57,19 @@ for ip in "${ALLOW[@]}"; do
   [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ ]] || die "--allow takes an IPv4 address, got '$ip'"
 done
 if [ "$FIREWALL" -eq 1 ] && [ "${#ALLOW[@]}" -eq 0 ]; then
-  die "give at least one --allow IP (your obsidock server), or use --no-firewall"
+  [ -t 0 ] || die "give at least one --allow IP (your obsidock server), or use --no-firewall"
+  echo "Port $PORT will be opened to your obsidock server only."
+  echo "(If a cloud firewall already protects this server, press Ctrl+C and rerun with --no-firewall.)"
+  while :; do
+    read -r -p "Public IPv4 of your obsidock server: " ip
+    [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && { ALLOW+=("$ip"); break; }
+    echo "  that's not an IPv4 address, try again"
+  done
+  read -r -p "Another monitoring server to allow (e.g. an old one), or Enter to skip: " ip
+  if [ -n "$ip" ]; then
+    [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "not an IPv4 address: $ip"
+    ALLOW+=("$ip")
+  fi
 fi
 
 case "$(uname -m)" in
