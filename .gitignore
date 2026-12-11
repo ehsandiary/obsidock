@@ -12,3 +12,8 @@ Thumbs.db
 # per-server agent settings and Prometheus targets (contain hostnames/passwords)
 agent.env
 config/prometheus/targets/*.yml
+
+# notification settings written by ./obsidock notify
+config/alertmanager/alertmanager.local.yml
+config/alertmanager/alertmanager.local.yml.invalid
+config/alertmanager/notify.env

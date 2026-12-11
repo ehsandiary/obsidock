@@ -99,6 +99,10 @@ The server appears in Grafana within a minute. No ports are opened on it.
 
 ### Option B: exporters (pull)
 
+> Full guide: **[docs/exporters.md](docs/exporters.md)**. It covers servers without Docker (node-exporter as a systemd service), Docker servers that already run node-exporter (add only cAdvisor), firewall rules (iptables, netfilter-persistent, ufw) and migrating from dockprom.
+
+Quick version for a Docker server:
+
 On **each server to monitor**:
 
 ```bash
@@ -142,16 +146,27 @@ Thresholds are plain numbers in each rule's `expr`. Edit them, then run `make re
 
 ### Getting notified
 
-By default, alerts show in Alertmanager and Grafana but aren't sent anywhere. To send them:
+By default, alerts show in Alertmanager and Grafana but aren't sent anywhere. Turn on Telegram, Slack or both:
 
-1. Open `config/alertmanager/alertmanager.yml` and uncomment one receiver (Telegram, Slack, email or webhook).
-2. Put its secret (bot token, webhook URL…) in a file under `config/alertmanager/secrets/`, which git ignores.
-3. Set `receiver:` in the `route` to the receiver's name.
-4. Run `make reload`.
+```bash
+./obsidock notify telegram --chat-id 123456789      # asks for the bot token (from @BotFather)
+./obsidock notify slack --channel '#alerts'          # asks for the incoming-webhook URL
+./obsidock notify test                               # sends a test alert to every channel
+./obsidock notify status
+./obsidock notify remove telegram
+```
+
+- **Telegram chat ID:** your user ID (message @userinfobot), or a group ID like `-1001234567890` with the bot added to the group.
+- Secrets go to `config/alertmanager/secrets/` and settings to `config/alertmanager/alertmanager.local.yml`, both git-ignored, so `git pull` never conflicts with them.
+- Firing and resolved messages are both sent. `info` alerts stay in the UI only.
+- Other receivers (email, webhooks): copy `alertmanager.yml` to `alertmanager.local.yml`, edit that copy, then `docker compose restart alertmanager`.
 
 ## Everyday commands
 
 ```bash
+./obsidock server add web-1 203.0.113.21     # start monitoring a server running node-exporter
+./obsidock server list                       # every server, UP/DOWN
+./obsidock notify status                     # where alerts are sent
 make ps                 # status and health
 make logs s=prometheus  # follow one service's logs
 make reload             # apply rule / Alertmanager changes

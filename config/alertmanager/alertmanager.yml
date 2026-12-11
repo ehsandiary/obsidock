@@ -1,8 +1,16 @@
-# obsidock — Alertmanager
+# obsidock — Alertmanager defaults
 #
 # Out of the box, alerts show up in the Alertmanager UI (/alertmanager/) and in
-# Grafana, but no notifications are sent. To get notified, uncomment ONE of the
-# receivers below, set it as `receiver` in the route, then run:  make reload
+# Grafana, but no notifications are sent.
+#
+# Easiest way to get notified (writes alertmanager.local.yml, which takes priority):
+#   ./obsidock notify telegram --chat-id 123456789
+#   ./obsidock notify slack --channel '#alerts'
+#   ./obsidock notify test
+#
+# For other receivers (email, webhook...), copy this file to alertmanager.local.yml,
+# edit it there, and run: docker compose restart alertmanager
+# (Don't edit this file on your server: it is tracked in git, so `git pull` would conflict.)
 #
 # Put secrets (bot tokens, webhook URLs) in files under config/alertmanager/secrets/,
 # which git ignores, and point to them with the *_file settings.

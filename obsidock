@@ -1,0 +1,436 @@
+#!/usr/bin/env bash
+# obsidock — everyday tasks on the central obsidock server.
+#
+#   ./obsidock server add NAME ADDRESS [--cadvisor] [--no-check]
+#   ./obsidock server list
+#   ./obsidock server check NAME
+#   ./obsidock server remove NAME
+#
+#   ./obsidock notify telegram --chat-id ID [--token TOKEN]
+#   ./obsidock notify slack [--webhook URL] [--channel '#alerts']
+#   ./obsidock notify status
+#   ./obsidock notify test
+#   ./obsidock notify remove telegram|slack
+#
+# Run it from anywhere; it works in the folder it lives in.
+
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+TARGETS_DIR=config/prometheus/targets
+SERVERS_FILE=$TARGETS_DIR/servers.yml
+AM_DIR=config/alertmanager
+AM_LOCAL=$AM_DIR/alertmanager.local.yml
+NOTIFY_ENV=$AM_DIR/notify.env
+SECRETS=$AM_DIR/secrets
+NODE_PORT=9100
+CADVISOR_PORT=9338
+
+c_bold=$'\e[1m'; c_green=$'\e[32m'; c_yellow=$'\e[33m'; c_red=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
+[ -t 1 ] || { c_bold=""; c_green=""; c_yellow=""; c_red=""; c_dim=""; c_off=""; }
+info() { printf '%s\n' "${c_green}==>${c_off} $*"; }
+warn() { printf '%s\n' "${c_yellow}warning:${c_off} $*" >&2; }
+die()  { printf '%s\n' "${c_red}error:${c_off} $*" >&2; exit 1; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# --- helpers ---------------------------------------------------------------------
+env_get() {
+  if [ -f .env ]; then { grep -E "^$1=" .env || true; } | tail -1 | cut -d= -f2- | sed "s/^'//; s/'\$//"; fi
+}
+
+need_service() {
+  docker compose ps --status running --services 2>/dev/null | grep -qx "$1" \
+    || die "the $1 container isn't running. Start the stack first: docker compose up -d"
+}
+
+need_python() { command -v python3 >/dev/null 2>&1 || die "python3 is required (sudo apt install -y python3)"; }
+
+urlencode() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+
+# Prometheus API, called from inside the Prometheus container (no login needed there).
+prom_query() {
+  docker compose exec -T prometheus wget -qO- \
+    "http://localhost:9090/prometheus/api/v1/query?query=$(urlencode "$1")"
+}
+
+# Fetch a URL from inside the Prometheus container: the same network path the scrapes use.
+probe() { docker compose exec -T prometheus wget -q -T 5 -O - "$1" 2>/dev/null || true; }
+
+this_ip() { hostname -I 2>/dev/null | awk '{print $1}'; }
+
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid server name '$1' (letters, digits, dot, dash, underscore)"; }
+valid_addr() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "invalid address '$1' (IPv4 address or hostname, no port)"; }
+
+# --- server ------------------------------------------------------------------------
+check_reachable() { # addr port kind(node|cadvisor)
+  local addr=$1 port=$2 kind=$3 want='^node_' count
+  if [ "$kind" = cadvisor ]; then want='^container_'; fi
+  count=$(probe "http://$addr:$port/metrics" | grep -c "$want" || true)
+  if [ "${count:-0}" -gt 0 ]; then
+    info "$addr:$port answers ($count $kind metrics)"
+    return 0
+  fi
+  warn "$addr:$port does not answer from this server."
+  echo "  On $addr, check that the exporter runs and that the firewall allows this server:"
+  echo "    iptables -I INPUT -p tcp -s $(this_ip)/32 --dport $port -j ACCEPT"
+  echo "  Guide: docs/exporters.md"
+  return 1
+}
+
+server_add() {
+  local name="" addr="" cadvisor=0 check=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cadvisor) cadvisor=1; shift ;;
+      --no-check) check=0; shift ;;
+      -h|--help) usage ;;
+      -*) die "unknown option: $1" ;;
+      *) if [ -z "$name" ]; then name=$1; elif [ -z "$addr" ]; then addr=$1; else die "too many arguments"; fi; shift ;;
+    esac
+  done
+  [ -n "$name" ] && [ -n "$addr" ] || die "usage: ./obsidock server add NAME ADDRESS [--cadvisor] [--no-check]"
+  valid_name "$name"; valid_addr "$addr"
+  need_service prometheus; need_python
+  mkdir -p "$TARGETS_DIR"
+
+  local f
+  for f in "$TARGETS_DIR"/*.yml; do
+    [ -f "$f" ] || continue
+    grep -qE "^[[:space:]]*host:[[:space:]]*\"?$name\"?[[:space:]]*$" "$f" && die "'$name' is already listed in $f"
+    grep -qF "\"$addr:" "$f" && die "$addr is already listed in $f"
+  done
+
+  if [ "$check" -eq 1 ]; then
+    check_reachable "$addr" "$NODE_PORT" node || die "not added. Fix access, or add anyway with --no-check"
+    if [ "$cadvisor" -eq 1 ]; then
+      check_reachable "$addr" "$CADVISOR_PORT" cadvisor || die "not added. Fix access, or add anyway with --no-check"
+    fi
+  fi
+
+  [ -f "$SERVERS_FILE" ] || cat > "$SERVERS_FILE" <<'EOF'
+# Managed by ./obsidock server add/remove. Edit with care: each server is one block
+# starting with an "# obsidock-server:" line. Prometheus re-reads this file every 30s.
+EOF
+  local targets="\"$addr:$NODE_PORT\""
+  [ "$cadvisor" -eq 1 ] && targets="$targets, \"$addr:$CADVISOR_PORT\""
+  cat >> "$SERVERS_FILE" <<EOF
+
+# obsidock-server: $name
+- targets: [$targets]
+  labels:
+    host: $name
+EOF
+  info "Added $name ($addr) to $SERVERS_FILE"
+
+  printf '%s' "    waiting for Prometheus to scrape it "
+  local up ok total
+  for _ in $(seq 1 20); do
+    up=$(prom_query "up{job=\"exporters\",host=\"$name\"}" \
+      | python3 -c 'import sys,json; r=json.load(sys.stdin)["data"]["result"]; print(sum(1 for x in r if x["value"][1]=="1"), len(r))' 2>/dev/null || echo "0 0")
+    read -r ok total <<< "$up"
+    if [ "$total" -gt 0 ] && [ "$ok" = "$total" ]; then
+      echo
+      info "$name is UP"
+      local url; url=$(env_get OBSIDOCK_URL)
+      [ -n "$url" ] && echo "    Dashboard: $url/d/obsidock-host?var-host=$name"
+      return 0
+    fi
+    printf '.'; sleep 3
+  done
+  echo
+  warn "$name is listed but not UP yet. Check later with: ./obsidock server list"
+}
+
+server_list() {
+  need_service prometheus; need_python
+  local up pushed
+  up=$(prom_query 'up{job="exporters"}')
+  pushed=$(prom_query 'count by (host) (node_uname_info{job!="exporters"})')
+  UP_JSON="$up" INFO_JSON="$pushed" SERVERS_FILE="$SERVERS_FILE" TARGETS_DIR="$TARGETS_DIR" \
+  BOLD="$c_bold" GREEN="$c_green" RED="$c_red" DIM="$c_dim" OFF="$c_off" python3 - <<'PY'
+import json, os, re, glob
+up = json.loads(os.environ["UP_JSON"])["data"]["result"]
+pushed = json.loads(os.environ["INFO_JSON"])["data"]["result"]
+B, G, R, D, O = (os.environ[k] for k in ("BOLD", "GREEN", "RED", "DIM", "OFF"))
+
+# which file lists each host
+where = {}
+for f in sorted(glob.glob(os.path.join(os.environ["TARGETS_DIR"], "*.yml"))):
+    for m in re.finditer(r'^\s*host:\s*"?([^"\s]+)"?\s*$', open(f).read(), re.M):
+        where[m.group(1)] = os.path.basename(f)
+
+hosts = {}
+for s in up:
+    h = s["metric"].get("host", "?")
+    hosts.setdefault(h, []).append((s["metric"]["instance"], s["value"][1] == "1"))
+
+print(f"{B}{'SERVER':<32} {'STATUS':<8} {'TARGETS':<44} FILE{O}")
+for h in sorted(set(hosts) | set(where)):
+    t = hosts.get(h, [])
+    if not t:
+        status = f"{D}PENDING{O} "
+    elif all(ok for _, ok in t):
+        status = f"{G}UP{O}      "
+    else:
+        status = f"{R}DOWN{O}    "
+    inst = ", ".join(f"{i}{'' if ok else ' (down)'}" for i, ok in sorted(t)) or "-"
+    print(f"{h:<32} {status} {inst:<44} {where.get(h, '-')}")
+
+others = sorted({s["metric"].get("host", "?") for s in pushed} - set(hosts) - set(where))
+if others:
+    print(f"\n{B}Pushed by an agent (or this server's own Alloy):{O}")
+    for h in others:
+        print(f"  {h}")
+PY
+}
+
+server_remove() {
+  local name=${1:-}
+  [ -n "$name" ] || die "usage: ./obsidock server remove NAME"
+  valid_name "$name"
+  if [ -f "$SERVERS_FILE" ] && grep -qxF "# obsidock-server: $name" "$SERVERS_FILE"; then
+    local tmp; tmp=$(mktemp)
+    awk -v n="# obsidock-server: $name" '
+      $0 == n { skip = 1; next }
+      /^# obsidock-server: / { skip = 0 }
+      skip && /^[[:space:]]*$/ { next }
+      !skip { print }
+    ' "$SERVERS_FILE" > "$tmp"
+    cat "$tmp" > "$SERVERS_FILE"; rm -f "$tmp"
+    info "Removed $name from $SERVERS_FILE (Prometheus stops scraping it within 30s)"
+    echo "    Its past data stays until retention expires."
+    return 0
+  fi
+  local f
+  for f in "$TARGETS_DIR"/*.yml; do
+    [ -f "$f" ] || continue
+    if grep -qE "^[[:space:]]*host:[[:space:]]*\"?$name\"?[[:space:]]*$" "$f"; then
+      die "$name is listed in $f, which this helper doesn't manage. Remove it there by hand."
+    fi
+  done
+  die "no server named '$name' (see ./obsidock server list)"
+}
+
+server_check() {
+  local name=${1:-}
+  [ -n "$name" ] || die "usage: ./obsidock server check NAME"
+  need_service prometheus
+  local f line addrs="" a rc=0
+  for f in "$TARGETS_DIR"/*.yml; do
+    [ -f "$f" ] || continue
+    line=$(awk -v n="$name" '
+      /^[[:space:]]*-[[:space:]]*targets:/ { t = $0 }
+      $0 ~ "^[[:space:]]*host:[[:space:]]*\"?" n "\"?[[:space:]]*$" { print t }
+    ' "$f")
+    [ -n "$line" ] && addrs=$(printf '%s' "$line" | grep -oE '"[^"]+"' | tr -d '"')
+  done
+  [ -n "$addrs" ] || die "no server named '$name' in $TARGETS_DIR/"
+  for a in $addrs; do
+    case "$a" in
+      *:"$CADVISOR_PORT") check_reachable "${a%:*}" "${a##*:}" cadvisor || rc=1 ;;
+      *) check_reachable "${a%:*}" "${a##*:}" node || rc=1 ;;
+    esac
+  done
+  return $rc
+}
+
+# --- notify ------------------------------------------------------------------------
+kv_get() {
+  if [ -f "$NOTIFY_ENV" ]; then grep -E "^$1=" "$NOTIFY_ENV" | tail -1 | cut -d= -f2- || true; fi
+}
+kv_set() {
+  touch "$NOTIFY_ENV"
+  local tmp; tmp=$(mktemp)
+  grep -vE "^$1=" "$NOTIFY_ENV" > "$tmp" || true
+  [ -n "$2" ] && printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  cat "$tmp" > "$NOTIFY_ENV"; rm -f "$tmp"
+}
+
+write_secret() { # name value
+  mkdir -p "$SECRETS"; chmod 755 "$SECRETS"
+  printf '%s' "$2" > "$SECRETS/$1"
+  chmod 644 "$SECRETS/$1"   # Alertmanager runs as "nobody" inside its container and must read it
+}
+
+am_reload() {
+  need_service alertmanager
+  if [ -f "$AM_LOCAL" ]; then
+    docker compose exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.local.yml >/dev/null \
+      || { mv "$AM_LOCAL" "$AM_LOCAL.invalid"; die "generated config is invalid (kept as $AM_LOCAL.invalid); nothing changed"; }
+  fi
+  docker compose restart alertmanager >/dev/null
+  for _ in $(seq 1 20); do
+    docker compose exec -T alertmanager wget -qO- http://127.0.0.1:9093/alertmanager/-/ready >/dev/null 2>&1 && { info "Alertmanager reloaded"; return 0; }
+    sleep 1
+  done
+  die "Alertmanager didn't come back. See: docker compose logs alertmanager"
+}
+
+render() {
+  local tg_chat slack_on slack_channel
+  tg_chat=$(kv_get TELEGRAM_CHAT_ID)
+  slack_on=$(kv_get SLACK_ENABLED)
+  slack_channel=$(kv_get SLACK_CHANNEL)
+  [ -f "$SECRETS/telegram_token" ] || tg_chat=""
+  [ -f "$SECRETS/slack_webhook" ] || slack_on=""
+
+  if [ -z "$tg_chat" ] && [ -z "$slack_on" ]; then
+    rm -f "$AM_LOCAL"
+    return 0
+  fi
+
+  {
+    cat <<'EOF'
+# Generated by ./obsidock notify. Don't edit by hand: it is rewritten on every change.
+# Routing and inhibit rules mirror alertmanager.yml (the defaults kept in git).
+
+route:
+  receiver: team
+  group_by: [alertname, host]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # `info` alerts stay in the UI only.
+    - matchers: ['severity="info"']
+      receiver: default
+
+inhibit_rules:
+  - source_matchers: ['alertname="HostMetricsMissing"']
+    target_matchers: ['severity=~"warning|info"']
+    equal: [host]
+
+receivers:
+  - name: default
+  - name: team
+EOF
+    if [ -n "$tg_chat" ]; then
+      cat <<EOF
+    telegram_configs:
+      - bot_token_file: /etc/alertmanager/secrets/telegram_token
+        chat_id: $tg_chat
+        parse_mode: HTML
+        send_resolved: true
+EOF
+      cat <<'EOF'
+        message: |-
+          {{ if eq .Status "firing" }}🔥 <b>FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }}: {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on <b>{{ . }}</b>{{ end }}
+          {{ range .Alerts }}• {{ .Annotations.summary }}
+          {{ end }}
+EOF
+    fi
+    if [ -n "$slack_on" ]; then
+      cat <<'EOF'
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack_webhook
+        send_resolved: true
+EOF
+      [ -n "$slack_channel" ] && printf '        channel: "%s"\n' "$slack_channel"
+      cat <<'EOF'
+        title: '{{ if eq .Status "firing" }}🔥 FIRING{{ else }}✅ RESOLVED{{ end }}: {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on {{ . }}{{ end }}'
+        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+EOF
+    fi
+  } > "$AM_LOCAL"
+}
+
+notify_telegram() {
+  local chat="" token=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --chat-id) chat=${2:-}; shift 2 ;;
+      --token) token=${2:-}; shift 2 ;;
+      *) die "unknown option: $1 (usage: ./obsidock notify telegram --chat-id ID [--token TOKEN])" ;;
+    esac
+  done
+  [[ "$chat" =~ ^-?[0-9]+$ ]] || die "--chat-id must be a number, e.g. 123456789 or -1001234567890 for a group"
+  if [ -z "$token" ]; then
+    [ -t 0 ] || die "--token is required when not running interactively"
+    read -r -s -p "Telegram bot token (from @BotFather): " token; echo
+  fi
+  [[ "$token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || die "that doesn't look like a bot token (123456:ABC-xyz...)"
+  write_secret telegram_token "$token"
+  kv_set TELEGRAM_CHAT_ID "$chat"
+  render; am_reload
+  info "Telegram enabled (chat $chat). Send a test with: ./obsidock notify test"
+}
+
+notify_slack() {
+  local url="" channel=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --webhook) url=${2:-}; shift 2 ;;
+      --channel) channel=${2:-}; shift 2 ;;
+      *) die "unknown option: $1 (usage: ./obsidock notify slack [--webhook URL] [--channel '#alerts'])" ;;
+    esac
+  done
+  if [ -z "$url" ]; then
+    [ -t 0 ] || die "--webhook is required when not running interactively"
+    read -r -s -p "Slack incoming-webhook URL: " url; echo
+  fi
+  [[ "$url" =~ ^https://hooks\.slack\.com/ ]] || die "the webhook URL should start with https://hooks.slack.com/"
+  write_secret slack_webhook "$url"
+  kv_set SLACK_ENABLED 1
+  kv_set SLACK_CHANNEL "$channel"
+  render; am_reload
+  info "Slack enabled${channel:+ ($channel)}. Send a test with: ./obsidock notify test"
+}
+
+notify_remove() {
+  case "${1:-}" in
+    telegram) rm -f "$SECRETS/telegram_token"; kv_set TELEGRAM_CHAT_ID "" ;;
+    slack) rm -f "$SECRETS/slack_webhook"; kv_set SLACK_ENABLED ""; kv_set SLACK_CHANNEL "" ;;
+    *) die "usage: ./obsidock notify remove telegram|slack" ;;
+  esac
+  render; am_reload
+  info "${1^} notifications removed"
+}
+
+notify_status() {
+  local any=0 chat ch
+  chat=$(kv_get TELEGRAM_CHAT_ID)
+  if [ -n "$chat" ] && [ -f "$SECRETS/telegram_token" ]; then echo "  Telegram: ${c_green}on${c_off} (chat $chat)"; any=1; else echo "  Telegram: off"; fi
+  ch=$(kv_get SLACK_CHANNEL)
+  if [ -n "$(kv_get SLACK_ENABLED)" ] && [ -f "$SECRETS/slack_webhook" ]; then echo "  Slack:    ${c_green}on${c_off}${ch:+ ($ch)}"; any=1; else echo "  Slack:    off"; fi
+  [ "$any" -eq 1 ] || echo "  Alerts show in Grafana and Alertmanager only. Enable one with ./obsidock notify telegram|slack"
+}
+
+notify_test() {
+  need_service alertmanager
+  [ -f "$AM_LOCAL" ] || die "no notification channel is set up yet (./obsidock notify telegram|slack)"
+  local ends; ends=$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)
+  docker compose exec -T alertmanager amtool alert add \
+    alertname=ObsidockTest severity=warning host="$(hostname -s)" \
+    --annotation=summary="Test alert from obsidock. If you can read this, notifications work." \
+    --end="$ends" --alertmanager.url=http://127.0.0.1:9093/alertmanager
+  info "Test alert sent. It should arrive within ~30 seconds, and resolve in 5 minutes."
+  echo "    Nothing arrives? Check: docker compose logs --tail=30 alertmanager"
+}
+
+# --- main --------------------------------------------------------------------------
+command -v docker >/dev/null 2>&1 || die "docker is not installed"
+[ -f compose.yml ] || die "run this from the obsidock folder"
+
+case "${1:-}" in
+  server)
+    shift
+    case "${1:-}" in
+      add) shift; server_add "$@" ;;
+      list|ls) server_list ;;
+      remove|rm) shift; server_remove "$@" ;;
+      check) shift; server_check "$@" ;;
+      *) usage 1 ;;
+    esac ;;
+  notify)
+    shift
+    case "${1:-}" in
+      telegram) shift; notify_telegram "$@" ;;
+      slack) shift; notify_slack "$@" ;;
+      status) notify_status ;;
+      test) notify_test ;;
+      remove|rm) shift; notify_remove "$@" ;;
+      *) usage 1 ;;
+    esac ;;
+  -h|--help|help|"") usage ;;
+  *) die "unknown command: $1 (see ./obsidock --help)" ;;
+esac

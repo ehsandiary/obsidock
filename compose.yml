@@ -93,11 +93,16 @@ services:
     image: prom/alertmanager:v0.35.1
     container_name: obsidock-alertmanager
     restart: unless-stopped
+    # Uses alertmanager.local.yml when it exists (written by `./obsidock notify`,
+    # git-ignored), otherwise the defaults in alertmanager.yml.
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
-      - --web.external-url=${OBSIDOCK_URL:-http://localhost:8080}/alertmanager/
-      - --web.route-prefix=/alertmanager/
+      - |
+        cfg=/etc/alertmanager/alertmanager.local.yml
+        [ -f "$$cfg" ] || cfg=/etc/alertmanager/alertmanager.yml
+        exec /bin/alertmanager --config.file="$$cfg" --storage.path=/alertmanager \
+          --web.external-url=${OBSIDOCK_URL:-http://localhost:8080}/alertmanager/ \
+          --web.route-prefix=/alertmanager/
     volumes:
       - ./config/alertmanager:/etc/alertmanager:ro
       - alertmanager_data:/alertmanager

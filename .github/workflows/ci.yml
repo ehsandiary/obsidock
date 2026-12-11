@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: shellcheck
-        run: shellcheck setup.sh
+        run: shellcheck -S warning setup.sh obsidock
 
       - name: Validate configs (compose, Prometheus, Alertmanager, Alloy, Caddy, dashboards)
         run: make lint
@@ -154,6 +154,36 @@ jobs:
           echo "=== agent log tail"
           docker logs --tail 15 obsidock-agent 2>&1 || true
           exit 1
+
+      - name: obsidock CLI (server and notify helpers)
+        run: |
+          set -euo pipefail
+          o() { bash ./obsidock "$@"; }
+
+          echo "--- server add / list / check / remove"
+          gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+          o server add ci-cli "$gw" --cadvisor
+          o server list | tee /tmp/list.txt
+          grep -E '^ci-cli +.*UP' /tmp/list.txt
+          o server check ci-cli
+          if o server add ci-cli "$gw"; then echo "duplicate was accepted"; exit 1; fi
+          o server remove ci-cli
+          if grep -q ci-cli config/prometheus/targets/servers.yml; then echo "not removed"; exit 1; fi
+
+          echo "--- notify telegram + slack (fake credentials), test alert, remove"
+          o notify telegram --chat-id 123456789 --token 123456:ci-fake-token
+          o notify slack --webhook https://hooks.slack.com/services/T000/B000/ci-fake --channel '#ci'
+          o notify status | tee /tmp/status.txt
+          grep -q 'Telegram: .*on' /tmp/status.txt && grep -q 'Slack: .*on' /tmp/status.txt
+          docker compose exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.local.yml
+          o notify test
+          sleep 2
+          docker compose exec -T alertmanager amtool alert query alertname=ObsidockTest \
+            --alertmanager.url=http://127.0.0.1:9093/alertmanager | grep -q ObsidockTest
+          o notify remove telegram
+          o notify remove slack
+          if [ -f config/alertmanager/alertmanager.local.yml ]; then echo "local config not removed"; exit 1; fi
+          curl -fsS http://localhost:8080/api/health > /dev/null
 
       - name: Logs on failure
         if: failure()
