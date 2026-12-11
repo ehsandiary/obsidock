@@ -441,7 +441,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -520,7 +522,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -608,7 +612,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -768,7 +774,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -819,7 +827,7 @@
             "uid": "obsidock-prometheus"
           },
           "refId": "A",
-          "expr": "100 * (1 - rate(windows_logical_disk_idle_seconds_total{host=\"$host\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]))",
+          "expr": "clamp(100 * (1 - rate(windows_logical_disk_idle_seconds_total{host=\"$host\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])), 0, 100)",
           "legendFormat": "{{volume}}",
           "range": true,
           "instant": false
@@ -834,7 +842,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -913,7 +923,9 @@
             "max",
             "lastNotNull"
           ],
-          "showLegend": true
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
