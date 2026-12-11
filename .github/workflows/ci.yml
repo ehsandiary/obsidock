@@ -36,13 +36,19 @@ jobs:
       - name: Install node_exporter with firewall rules, twice (must not duplicate rules)
         run: |
           set -euo pipefail
+          # an existing allow for another monitor must keep working (stay above any DROP)
+          sudo iptables -A INPUT -s 10.9.9.9/32 -p tcp --dport 9100 -j ACCEPT
           sudo bash scripts/install-node-exporter.sh --allow 127.0.0.1 --allow 10.255.0.1 --yes
           before="$(sudo iptables -S | grep -c 'node_exporter')"
           sudo bash scripts/install-node-exporter.sh --allow 127.0.0.1 --allow 10.255.0.1 --yes
           after="$(sudo iptables -S | grep -c 'node_exporter')"
           echo "node_exporter rules: $before -> $after"
           [ "$before" = "$after" ] || { echo "rules were duplicated"; exit 1; }
-          sudo iptables -S INPUT | grep node_exporter
+          sudo iptables -S INPUT | grep -E 'node_exporter|10.9.9.9'
+          old="$(sudo iptables -S INPUT | grep -v '^-P' | grep -n '10.9.9.9' | cut -d: -f1)"
+          drop="$(sudo iptables -S INPUT | grep -v '^-P' | grep -n 'block others' | cut -d: -f1)"
+          echo "existing allow at $old, DROP at $drop"
+          [ "$old" -lt "$drop" ] || { echo "the DROP shadows an existing allow"; exit 1; }
           systemctl is-active node_exporter
           /usr/local/bin/node_exporter --version | head -1
           curl -fsS http://127.0.0.1:9100/metrics | grep -q '^node_uname_info'

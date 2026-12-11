@@ -7,6 +7,8 @@ In pull mode, obsidock's Prometheus connects to each server and reads its metric
 | node-exporter | 9100 | Host metrics: CPU, memory, disks, network, load | no |
 | cAdvisor | 9338 | Per-container CPU, memory, network | yes (it watches Docker) |
 
+Windows servers use windows_exporter instead: see [windows.md](windows.md).
+
 Pick the case that matches the server:
 
 - [A. Server without Docker](#a-server-without-docker-node-exporter-as-a-systemd-service): node-exporter as a systemd service

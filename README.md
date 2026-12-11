@@ -99,6 +99,8 @@ The server appears in Grafana within a minute. No ports are opened on it.
 
 ### Option B: exporters (pull)
 
+> **Windows servers:** see **[docs/windows.md](docs/windows.md)** (windows_exporter on port 9182, with its own dashboard and alerts).
+>
 > Full guide: **[docs/exporters.md](docs/exporters.md)**. It covers servers without Docker (node-exporter as a systemd service), Docker servers that already run node-exporter (add only cAdvisor), firewall rules (iptables, netfilter-persistent, ufw) and migrating from dockprom.
 
 Quick version for a Docker server:

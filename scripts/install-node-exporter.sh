@@ -84,6 +84,12 @@ current="none"
 [ -x /usr/local/bin/node_exporter ] && current=$(/usr/local/bin/node_exporter --version 2>&1 | awk 'NR==1{print $3}')
 
 fw_mode="none"
+deny_default=0
+if [ "$FIREWALL" -eq 1 ] && command -v iptables >/dev/null; then
+  case "$(iptables -S INPUT 2>/dev/null | awk '$1 == "-P" {print $3}')" in DROP|REJECT) deny_default=1 ;; esac
+  # A chain that ends with a bare "-A INPUT -j DROP" (or REJECT) is default-deny too.
+  if iptables -S INPUT 2>/dev/null | tail -1 | grep -qE '^-A INPUT -j (DROP|REJECT)'; then deny_default=1; fi
+fi
 if [ "$FIREWALL" -eq 1 ]; then
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     fw_mode="ufw"
@@ -102,10 +108,20 @@ echo "  node_exporter: $current -> $NE_VERSION ($ARCH), listening on :$PORT"
 case "$fw_mode" in
   ufw)       echo "  firewall (ufw): allow ${ALLOW[*]} to port $PORT/tcp" ;;
   tcp-chain) echo "  firewall (iptables, chain TCP): ACCEPT ${ALLOW[*]} on $PORT/tcp" ;;
-  input)     echo "  firewall (iptables, INPUT): ACCEPT ${ALLOW[*]} on $PORT/tcp, DROP everyone else on $PORT/tcp" ;;
+  input)
+    if [ "$deny_default" -eq 1 ]; then
+      echo "  firewall (iptables, INPUT, default-deny): ACCEPT ${ALLOW[*]} on $PORT/tcp (everyone else is already dropped)"
+    else
+      echo "  firewall (iptables, INPUT): ACCEPT ${ALLOW[*]} on $PORT/tcp, DROP everyone else on $PORT/tcp"
+    fi ;;
   none)      echo "  firewall: not touched (--no-firewall)" ;;
 esac
-if [ "$fw_mode" = tcp-chain ] || [ "$fw_mode" = input ]; then echo "  IPv6: DROP $PORT/tcp"; fi
+if [ "$fw_mode" = tcp-chain ] || [ "$fw_mode" = input ]; then
+  existing=$(iptables -S "$([ "$fw_mode" = tcp-chain ] && echo TCP || echo INPUT)" 2>/dev/null \
+    | grep -E -- "--dport $PORT( |$).*-j ACCEPT" | grep -oE -- "-s [0-9./]+" | cut -d' ' -f2 | tr '\n' ' ')
+  [ -n "$existing" ] && echo "  already allowed on $PORT (kept as is): $existing"
+  echo "  IPv6: DROP $PORT/tcp"
+fi
 if [ "$fw_mode" = tcp-chain ] && iptables -S INPUT | head -1 | grep -q -- "-P INPUT ACCEPT"; then
   echo "  note: INPUT policy is ACCEPT. Make sure the TCP chain or INPUT ends with a DROP/REJECT,"
   echo "        otherwise port $PORT stays open to everyone."
@@ -166,6 +182,11 @@ info "node_exporter $(/usr/local/bin/node_exporter --version 2>&1 | awk 'NR==1{p
 
 # --- 2. firewall -------------------------------------------------------------------
 add4() { local chain=$1; shift; iptables -C "$chain" "$@" 2>/dev/null || iptables -I "$chain" 1 "$@"; }
+# true if the chain already ACCEPTs this source on this port (whatever its comment)
+has_accept() { # chain ip
+  local src=$2; [[ "$src" == */* ]] || src="$src/32"
+  iptables -S "$1" | grep -qE -- "-s ${src//./\\.} .*--dport $PORT( |$).*-j ACCEPT"
+}
 add6() { ip6tables -C INPUT "$@" 2>/dev/null || ip6tables -I INPUT 1 "$@"; }
 
 case "$fw_mode" in
@@ -175,14 +196,23 @@ case "$fw_mode" in
     ;;
   tcp-chain|input)
     chain=INPUT; [ "$fw_mode" = tcp-chain ] && chain=TCP
-    if [ "$fw_mode" = input ]; then
-      # DROP first, then ACCEPTs inserted above it.
-      add4 INPUT -p tcp --dport "$PORT" -m comment --comment "node_exporter: block others" -j DROP
+    if [ "$fw_mode" = input ] && [ "$deny_default" -eq 0 ]; then
+      # Not needed on default-deny servers. Otherwise put the DROP just below the last rule
+      # that already ACCEPTs this port, so existing allows (e.g. an old monitor) keep working.
+      drop_rule=(-p tcp --dport "$PORT" -m comment --comment "node_exporter: block others" -j DROP)
+      if ! iptables -C INPUT "${drop_rule[@]}" 2>/dev/null; then
+        last_accept=$(iptables -S INPUT | grep -v '^-P' | grep -nE -- "--dport $PORT( |$).*-j ACCEPT" | tail -1 | cut -d: -f1)
+        iptables -I INPUT "$(( ${last_accept:-0} + 1 ))" "${drop_rule[@]}"
+      fi
     fi
     for ip in "${ALLOW[@]}"; do
-      add4 "$chain" -p tcp -s "$ip" --dport "$PORT" -m comment --comment "node_exporter: monitoring" -j ACCEPT
+      if has_accept "$chain" "$ip"; then
+        info "$ip already allowed on $PORT in $chain, leaving it as is"
+      else
+        add4 "$chain" -p tcp -s "$ip" --dport "$PORT" -m comment --comment "node_exporter: monitoring" -j ACCEPT
+      fi
     done
-    if command -v ip6tables >/dev/null; then
+    if command -v ip6tables >/dev/null && ! ip6tables -S INPUT 2>/dev/null | grep -qE -- '^-P INPUT (DROP|REJECT)'; then
       add6 -p tcp --dport "$PORT" -m comment --comment "node_exporter: IPv4 monitors only" -j DROP
     fi
     info "iptables ($chain):"

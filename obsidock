@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # obsidock — everyday tasks on the central obsidock server.
 #
-#   ./obsidock server add NAME ADDRESS [--cadvisor] [--no-check]
+#   ./obsidock server add NAME ADDRESS [--cadvisor | --windows] [--no-check]
 #   ./obsidock server list
 #   ./obsidock server check NAME
 #   ./obsidock server remove NAME
@@ -28,6 +28,7 @@ ROUTES=$AM_DIR/routes.tsv
 SECRETS=$AM_DIR/secrets
 NODE_PORT=9100
 CADVISOR_PORT=9338
+WINDOWS_PORT=9182
 
 c_bold=$'\e[1m'; c_green=$'\e[32m'; c_yellow=$'\e[33m'; c_red=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 [ -t 1 ] || { c_bold=""; c_green=""; c_yellow=""; c_red=""; c_dim=""; c_off=""; }
@@ -73,9 +74,10 @@ valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid server
 valid_addr() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "invalid address '$1' (IPv4 address or hostname, no port)"; }
 
 # --- server ------------------------------------------------------------------------
-check_reachable() { # addr port kind(node|cadvisor)
+check_reachable() { # addr port kind(node|cadvisor|windows)
   local addr=$1 port=$2 kind=$3 want='^node_' count
   if [ "$kind" = cadvisor ]; then want='^container_'; fi
+  if [ "$kind" = windows ]; then want='^windows_'; fi
   count=$(probe "http://$addr:$port/metrics" | grep -c "$want" || true)
   if [ "${count:-0}" -gt 0 ]; then
     info "$addr:$port answers ($count $kind metrics)"
@@ -84,22 +86,28 @@ check_reachable() { # addr port kind(node|cadvisor)
   warn "$addr:$port does not answer from this server."
   echo "  On $addr, check that the exporter runs and that the firewall allows this server:"
   echo "    iptables -I INPUT -p tcp -s $(this_ip)/32 --dport $port -j ACCEPT"
-  echo "  Guide: docs/exporters.md"
+  if [ "$kind" = windows ]; then
+    echo "  Guide: docs/windows.md (installer option REMOTE_ADDR=$(this_ip))"
+  else
+    echo "  Guide: docs/exporters.md"
+  fi
   return 1
 }
 
 server_add() {
-  local name="" addr="" cadvisor=0 check=1
+  local name="" addr="" cadvisor=0 windows=0 check=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --cadvisor) cadvisor=1; shift ;;
+      --windows) windows=1; shift ;;
       --no-check) check=0; shift ;;
       -h|--help) usage ;;
       -*) die "unknown option: $1" ;;
       *) if [ -z "$name" ]; then name=$1; elif [ -z "$addr" ]; then addr=$1; else die "too many arguments"; fi; shift ;;
     esac
   done
-  [ -n "$name" ] && [ -n "$addr" ] || die "usage: ./obsidock server add NAME ADDRESS [--cadvisor] [--no-check]"
+  [ -n "$name" ] && [ -n "$addr" ] || die "usage: ./obsidock server add NAME ADDRESS [--cadvisor | --windows] [--no-check]"
+  [ "$cadvisor" -eq 1 ] && [ "$windows" -eq 1 ] && die "--cadvisor and --windows can't be combined"
   valid_name "$name"; valid_addr "$addr"
   need_service prometheus; need_python
   mkdir -p "$TARGETS_DIR"
@@ -111,7 +119,9 @@ server_add() {
     grep -qF "\"$addr:" "$f" && die "$addr is already listed in $f"
   done
 
-  if [ "$check" -eq 1 ]; then
+  if [ "$check" -eq 1 ] && [ "$windows" -eq 1 ]; then
+    check_reachable "$addr" "$WINDOWS_PORT" windows || die "not added. Fix access, or add anyway with --no-check"
+  elif [ "$check" -eq 1 ]; then
     check_reachable "$addr" "$NODE_PORT" node || die "not added. Fix access, or add anyway with --no-check"
     if [ "$cadvisor" -eq 1 ]; then
       check_reachable "$addr" "$CADVISOR_PORT" cadvisor || die "not added. Fix access, or add anyway with --no-check"
@@ -122,14 +132,16 @@ server_add() {
 # Managed by ./obsidock server add/remove. Edit with care: each server is one block
 # starting with an "# obsidock-server:" line. Prometheus re-reads this file every 30s.
 EOF
-  local targets="\"$addr:$NODE_PORT\""
+  local targets="\"$addr:$NODE_PORT\"" os=linux
   [ "$cadvisor" -eq 1 ] && targets="$targets, \"$addr:$CADVISOR_PORT\""
+  if [ "$windows" -eq 1 ]; then targets="\"$addr:$WINDOWS_PORT\""; os=windows; fi
   cat >> "$SERVERS_FILE" <<EOF
 
 # obsidock-server: $name
 - targets: [$targets]
   labels:
     host: $name
+    os: $os
 EOF
   info "Added $name ($addr) to $SERVERS_FILE"
 
@@ -143,7 +155,8 @@ EOF
       echo
       info "$name is UP"
       local url; url=$(env_get OBSIDOCK_URL)
-      [ -n "$url" ] && echo "    Dashboard: $url/d/obsidock-host?var-host=$name"
+      local dash=obsidock-host; [ "$windows" -eq 1 ] && dash=obsidock-windows
+      [ -n "$url" ] && echo "    Dashboard: $url/d/$dash?var-host=$name"
       return 0
     fi
     printf '.'; sleep 3
@@ -239,6 +252,7 @@ server_check() {
   for a in $addrs; do
     case "$a" in
       *:"$CADVISOR_PORT") check_reachable "${a%:*}" "${a##*:}" cadvisor || rc=1 ;;
+      *:"$WINDOWS_PORT") check_reachable "${a%:*}" "${a##*:}" windows || rc=1 ;;
       *) check_reachable "${a%:*}" "${a##*:}" node || rc=1 ;;
     esac
   done
@@ -493,7 +507,19 @@ route_list() {
 
 notify_remove() {
   case "${1:-}" in
-    telegram) rm -f "$SECRETS/telegram_token"; kv_set TELEGRAM_CHAT_ID "" ;;
+    telegram)
+      kv_set TELEGRAM_CHAT_ID ""
+      # Keep the bot token while a route still posts with it (routes without their own token).
+      local users=""
+      if [ -f "$ROUTES" ]; then
+        users=$(awk -F '\t' '$3 != "" {print $1}' "$ROUTES" | while read -r r; do
+          [ -f "$SECRETS/route-$r-telegram_token" ] || printf '%s ' "$r"; done)
+      fi
+      if [ -n "$users" ]; then
+        info "Keeping the bot token: routes still use it ($users)"
+      else
+        rm -f "$SECRETS/telegram_token"
+      fi ;;
     slack) rm -f "$SECRETS/slack_webhook"; kv_set SLACK_ENABLED ""; kv_set SLACK_CHANNEL "" ;;
     *) die "usage: ./obsidock notify remove telegram|slack" ;;
   esac

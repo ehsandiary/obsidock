@@ -1,0 +1,56 @@
+# obsidock — Windows server alerts (windows_exporter, default collectors)
+# Every series carries a `host` label. "Server unreachable" is covered by TargetDown (stack.yml).
+# Thresholds are plain numbers in `expr`: change them here, then `make reload`.
+
+groups:
+  - name: obsidock-windows
+    rules:
+      - alert: WindowsHighCpuUsage
+        expr: |
+          100 * (1 - avg by (host) (rate(windows_cpu_time_total{mode="idle"}[5m]))) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU on {{ $labels.host }}"
+          description: "CPU usage has been above 90% for 10 minutes (now {{ $value | printf \"%.0f\" }}%)."
+
+      - alert: WindowsLowMemory
+        expr: |
+          100 * windows_memory_available_bytes / windows_memory_physical_total_bytes < 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low memory on {{ $labels.host }}"
+          description: "Only {{ $value | printf \"%.1f\" }}% of physical memory is available."
+
+      - alert: WindowsLowDiskSpace
+        # Free/size values lag 10-15 minutes on Windows, hence the longer `for`.
+        expr: |
+          100 * windows_logical_disk_free_bytes{volume!~"HarddiskVolume.*"}
+            / windows_logical_disk_size_bytes{volume!~"HarddiskVolume.*"} < 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space on {{ $labels.host }} ({{ $labels.volume }})"
+          description: "Only {{ $value | printf \"%.1f\" }}% free on {{ $labels.volume }}."
+
+      - alert: WindowsHighDiskUtilisation
+        expr: |
+          1 - rate(windows_logical_disk_idle_seconds_total{volume!~"HarddiskVolume.*"}[5m]) > 0.9
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Disk {{ $labels.volume }} on {{ $labels.host }} is saturated"
+          description: "The disk has been busy more than 90% of the time for 15 minutes."
+
+      - alert: WindowsRebooted
+        expr: (time() - windows_system_boot_time_timestamp) < 600
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.host }} rebooted"
+          description: "{{ $labels.host }} booted less than 10 minutes ago."
