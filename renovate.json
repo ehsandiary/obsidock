@@ -1,23 +1,49 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":semanticCommits", ":dependencyDashboard"],
-  "labels": ["dependencies"],
-  "schedule": ["before 9am on monday"],
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    ":dependencyDashboard"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "schedule": [
+    "before 9am on monday"
+  ],
   "customManagers": [
     {
       "customType": "regex",
       "description": "Image versions repeated in the Makefile and setup.sh",
-      "managerFilePatterns": ["/^Makefile$/", "/^setup\\.sh$/"],
+      "managerFilePatterns": [
+        "/^Makefile$/",
+        "/^setup\\.sh$/"
+      ],
       "matchStrings": [
         "(?<depName>(?:prom|grafana)/[a-z-]+|caddy):(?<currentValue>v?[0-9][^\\s\"]*)"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "node_exporter version in the install script",
+      "managerFilePatterns": [
+        "/^scripts/install-node-exporter\\.sh$/"
+      ],
+      "matchStrings": [
+        "NE_VERSION=\"(?<currentValue>[0-9.]+)\""
+      ],
+      "depNameTemplate": "prometheus/node_exporter",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
     }
   ],
   "packageRules": [
     {
       "description": "Group GitHub Actions updates",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github actions"
     }
   ]

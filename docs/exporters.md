@@ -21,6 +21,26 @@ Then [allow your obsidock server through the firewall](#firewall) and [add the s
 
 ## A. Server without Docker: node-exporter as a systemd service
 
+### The quick way: the install script
+
+One script installs or upgrades node-exporter (checksum-verified, old binary kept as `.bak`), writes the service, and opens port 9100 to your monitoring server(s) only. It detects your firewall:
+
+- **ufw:** adds `ufw allow` rules.
+- **iptables with a `TCP` chain:** adds the ACCEPT rules there.
+- **Plain INPUT:** ACCEPT for the monitors, then DROP everyone else, on 9100 only.
+
+It shows the plan and asks before changing anything. Every rule is added only if it's missing, so running it again is safe.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ehsandiary/obsidock/main/scripts/install-node-exporter.sh -o /tmp/install-node-exporter.sh
+less /tmp/install-node-exporter.sh                       # read it first
+sudo bash /tmp/install-node-exporter.sh --allow OBSIDOCK_IP
+```
+
+Add `--allow OLD_MONITOR_IP` while an old monitor still scrapes the server. Options: `--version`, `--port`, `--no-firewall`, `--yes`, `--help`.
+
+### By hand
+
 As root. Check the [latest release](https://github.com/prometheus/node_exporter/releases) and set `NE` to it.
 
 ```bash
