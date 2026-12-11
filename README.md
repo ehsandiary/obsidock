@@ -140,7 +140,8 @@ Already running node-exporter and cAdvisor from dockprom? Point a targets file a
 
 Rules live in `config/prometheus/rules/`:
 
-- **host.yml:** host stopped sending metrics, high CPU, low memory, OOM kills, low disk space, disk filling within 24h, low inodes, saturated disk, reboot
+- **host.yml:** host stopped sending metrics, high CPU, low memory, OOM kills, disk 85% full (warning) / 95% full (critical), disk filling within 24h, low inodes, saturated disk, reboot
+- **windows.yml:** the same for Windows servers: high CPU, low memory, drive 85% / 95% full, saturated disk, reboot
 - **containers.yml:** container disappeared, OOM-killed, near its memory limit, heavily CPU-throttled
 - **stack.yml:** a scrape target (stack service or exporter) is down, rule evaluation failing, notifications failing
 

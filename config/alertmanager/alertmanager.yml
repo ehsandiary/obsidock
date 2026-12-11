@@ -31,6 +31,13 @@ inhibit_rules:
   - source_matchers: ['alertname="HostMetricsMissing"']
     target_matchers: ['severity=~"warning|info"']
     equal: [host]
+  # Disk critical mutes disk warning for the same disk.
+  - source_matchers: ['alertname="HostDiskSpaceCritical"']
+    target_matchers: ['alertname="HostDiskSpaceWarning"']
+    equal: [host, mountpoint]
+  - source_matchers: ['alertname="WindowsDiskSpaceCritical"']
+    target_matchers: ['alertname="WindowsDiskSpaceWarning"']
+    equal: [host, volume]
 
 receivers:
   - name: default

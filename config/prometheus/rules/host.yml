@@ -32,7 +32,7 @@ groups:
       - alert: HostLowMemory
         expr: |
           100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 10
-        for: 5m
+        for: 10m
         labels:
           severity: warning
         annotations:
@@ -47,16 +47,28 @@ groups:
           summary: "OOM kill on {{ $labels.host }}"
           description: "The kernel killed a process because the host ran out of memory."
 
-      - alert: HostLowDiskSpace
+      # Two levels. While the critical one fires, Alertmanager mutes the warning (inhibit rule).
+      - alert: HostDiskSpaceWarning
         expr: |
-          100 * node_filesystem_avail_bytes / node_filesystem_size_bytes < 10
+          100 * (1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 85
             and on (host, device, mountpoint) node_filesystem_readonly == 0
-        for: 5m
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Low disk space on {{ $labels.host }} ({{ $labels.mountpoint }})"
-          description: "Only {{ $value | printf \"%.1f\" }}% free on {{ $labels.mountpoint }} ({{ $labels.device }})."
+          summary: "Disk {{ $labels.mountpoint }} on {{ $labels.host }} is {{ $value | printf \"%.0f\" }}% full"
+          description: "{{ $labels.mountpoint }} ({{ $labels.device }}) is above 85%."
+
+      - alert: HostDiskSpaceCritical
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 95
+            and on (host, device, mountpoint) node_filesystem_readonly == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} on {{ $labels.host }} is {{ $value | printf \"%.0f\" }}% full"
+          description: "{{ $labels.mountpoint }} ({{ $labels.device }}) is above 95%. Services may fail to write soon."
 
       - alert: HostDiskWillFillIn24Hours
         expr: |

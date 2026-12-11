@@ -71,8 +71,9 @@ It checks that port 9182 answers, adds the server with an `os: windows` label, w
 |---|---|
 | TargetDown | obsidock can't reach port 9182 for 2 minutes (server down, service stopped, or firewall) |
 | WindowsHighCpuUsage | CPU above 90% for 10 minutes |
-| WindowsLowMemory | less than 10% of physical memory available for 5 minutes |
-| WindowsLowDiskSpace | a volume below 10% free for 15 minutes (Windows reports disk space with a 10-15 minute lag) |
+| WindowsLowMemory | less than 10% of physical memory available for 10 minutes |
+| WindowsDiskSpaceWarning | a drive (C:, D:...) more than 85% full for 15 minutes (Windows reports disk space with a 10-15 minute lag) |
+| WindowsDiskSpaceCritical | a drive more than 95% full for 15 minutes; mutes the warning for that drive |
 | WindowsHighDiskUtilisation (info) | a disk busy more than 90% for 15 minutes |
 | WindowsRebooted (info) | the server booted in the last 10 minutes |
 

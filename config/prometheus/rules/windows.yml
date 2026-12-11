@@ -18,28 +18,40 @@ groups:
       - alert: WindowsLowMemory
         expr: |
           100 * windows_memory_available_bytes / windows_memory_physical_total_bytes < 10
-        for: 5m
+        for: 10m
         labels:
           severity: warning
         annotations:
           summary: "Low memory on {{ $labels.host }}"
           description: "Only {{ $value | printf \"%.1f\" }}% of physical memory is available."
 
-      - alert: WindowsLowDiskSpace
-        # Free/size values lag 10-15 minutes on Windows, hence the longer `for`.
+      # Two levels, drive letters only. Free/size values lag 10-15 minutes on Windows,
+      # hence `for: 15m`. While the critical one fires, the warning is muted (inhibit rule).
+      - alert: WindowsDiskSpaceWarning
         expr: |
-          100 * windows_logical_disk_free_bytes{volume!~"HarddiskVolume.*"}
-            / windows_logical_disk_size_bytes{volume!~"HarddiskVolume.*"} < 10
+          100 * (1 - windows_logical_disk_free_bytes{volume=~"[A-Z]:"}
+                   / windows_logical_disk_size_bytes{volume=~"[A-Z]:"}) > 85
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Low disk space on {{ $labels.host }} ({{ $labels.volume }})"
-          description: "Only {{ $value | printf \"%.1f\" }}% free on {{ $labels.volume }}."
+          summary: "Drive {{ $labels.volume }} on {{ $labels.host }} is {{ $value | printf \"%.0f\" }}% full"
+          description: "{{ $labels.volume }} is above 85%."
+
+      - alert: WindowsDiskSpaceCritical
+        expr: |
+          100 * (1 - windows_logical_disk_free_bytes{volume=~"[A-Z]:"}
+                   / windows_logical_disk_size_bytes{volume=~"[A-Z]:"}) > 95
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Drive {{ $labels.volume }} on {{ $labels.host }} is {{ $value | printf \"%.0f\" }}% full"
+          description: "{{ $labels.volume }} is above 95%. Services may fail to write soon."
 
       - alert: WindowsHighDiskUtilisation
         expr: |
-          1 - rate(windows_logical_disk_idle_seconds_total{volume!~"HarddiskVolume.*"}[5m]) > 0.9
+          1 - rate(windows_logical_disk_idle_seconds_total{volume=~"[A-Z]:"}[5m]) > 0.9
         for: 15m
         labels:
           severity: info
