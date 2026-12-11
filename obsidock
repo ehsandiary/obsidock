@@ -7,7 +7,7 @@
 #   ./obsidock server remove NAME
 #
 #   ./obsidock notify telegram --chat-id ID [--token TOKEN]
-#   ./obsidock notify slack [--webhook URL] [--channel '#alerts']
+#   ./obsidock notify slack [--webhook URL] [--channel '#alerts']   (keep the quotes)
 #   ./obsidock notify status
 #   ./obsidock notify test
 #   ./obsidock notify remove telegram|slack
@@ -57,6 +57,14 @@ prom_query() {
 probe() { docker compose exec -T prometheus wget -q -T 5 -O - "$1" 2>/dev/null || true; }
 
 this_ip() { hostname -I 2>/dev/null | awk '{print $1}'; }
+
+# Value of an option, or a clear error. Note for users: quote values that start with '#'.
+optval() { # option-name value-or-empty
+  if [ -z "${2:-}" ] || [[ "$2" == --* ]]; then
+    die "$1 needs a value (quote values that start with '#': $1 '#alerts')"
+  fi
+  printf '%s' "$2"
+}
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid server name '$1' (letters, digits, dot, dash, underscore)"; }
 valid_addr() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "invalid address '$1' (IPv4 address or hostname, no port)"; }
@@ -338,8 +346,8 @@ notify_telegram() {
   local chat="" token=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --chat-id) chat=${2:-}; shift 2 ;;
-      --token) token=${2:-}; shift 2 ;;
+      --chat-id) chat=$(optval "$1" "${2:-}"); shift 2 ;;
+      --token) token=$(optval "$1" "${2:-}"); shift 2 ;;
       *) die "unknown option: $1 (usage: ./obsidock notify telegram --chat-id ID [--token TOKEN])" ;;
     esac
   done
@@ -359,8 +367,8 @@ notify_slack() {
   local url="" channel=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --webhook) url=${2:-}; shift 2 ;;
-      --channel) channel=${2:-}; shift 2 ;;
+      --webhook) url=$(optval "$1" "${2:-}"); shift 2 ;;
+      --channel) channel=$(optval "$1" "${2:-}"); shift 2 ;;
       *) die "unknown option: $1 (usage: ./obsidock notify slack [--webhook URL] [--channel '#alerts'])" ;;
     esac
   done
@@ -369,6 +377,7 @@ notify_slack() {
     read -r -s -p "Slack incoming-webhook URL: " url; echo
   fi
   [[ "$url" =~ ^https://hooks\.slack\.com/ ]] || die "the webhook URL should start with https://hooks.slack.com/"
+  if [ -n "$channel" ] && [[ "$channel" != \#* ]] && [[ "$channel" != @* ]]; then channel="#$channel"; fi
   write_secret slack_webhook "$url"
   kv_set SLACK_ENABLED 1
   kv_set SLACK_CHANNEL "$channel"
@@ -401,7 +410,7 @@ notify_test() {
   local ends; ends=$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)
   docker compose exec -T alertmanager amtool alert add \
     alertname=ObsidockTest severity=warning host="$(hostname -s)" \
-    --annotation=summary="Test alert from obsidock. If you can read this, notifications work." \
+    --annotation='summary="Test alert from obsidock. If you can read this, notifications work."' \
     --end="$ends" --alertmanager.url=http://127.0.0.1:9093/alertmanager
   info "Test alert sent. It should arrive within ~30 seconds, and resolve in 5 minutes."
   echo "    Nothing arrives? Check: docker compose logs --tail=30 alertmanager"
