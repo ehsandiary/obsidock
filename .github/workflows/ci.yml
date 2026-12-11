@@ -204,6 +204,7 @@ jobs:
           o notify status | tee /tmp/status.txt
           grep -q 'Telegram: .*on' /tmp/status.txt && grep -q 'Slack: .*on' /tmp/status.txt
           docker compose exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.local.yml
+          o notify preview      # renders every message template with Alertmanager's engine
           echo "--- notify routes: check where alerts would go, with Alertmanager's own router"
           o notify route add ci-team --hosts ci.example.com,ci-db --telegram-chat -1001234567890
           o notify route add ci-copy --hosts ci-copy.example.com --telegram-chat -1009876543210 --also-default
