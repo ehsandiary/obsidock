@@ -10,7 +10,8 @@
 #   ./obsidock notify slack [--webhook URL] [--channel '#alerts']   (keep the quotes)
 #   ./obsidock notify status
 #   ./obsidock notify apply          (rebuild the config after git pull)
-#   ./obsidock notify test [--host NAME]
+#   ./obsidock notify preview        (show the message templates with sample data)
+#   ./obsidock notify test [--host NAME] [--severity warning|critical] [--minutes N]
 #   ./obsidock notify route add NAME --hosts h1,h2 --telegram-chat ID [--also-default]
 #   ./obsidock notify route list | remove NAME
 #   ./obsidock notify remove telegram|slack
@@ -36,7 +37,7 @@ c_bold=$'\e[1m'; c_green=$'\e[32m'; c_yellow=$'\e[33m'; c_red=$'\e[31m'; c_dim=$
 info() { printf '%s\n' "${c_green}==>${c_off} $*"; }
 warn() { printf '%s\n' "${c_yellow}warning:${c_off} $*" >&2; }
 die()  { printf '%s\n' "${c_red}error:${c_off} $*" >&2; exit 1; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 # --- helpers ---------------------------------------------------------------------
 env_get() {
@@ -294,7 +295,8 @@ am_reload() {
 
 render() {
   need_python
-  AM_LOCAL="$AM_LOCAL" NOTIFY_ENV="$NOTIFY_ENV" ROUTES="$ROUTES" SECRETS="$SECRETS" python3 - <<'PY'
+  AM_LOCAL="$AM_LOCAL" NOTIFY_ENV="$NOTIFY_ENV" ROUTES="$ROUTES" SECRETS="$SECRETS" \
+  PUBLIC_URL="$(env_get OBSIDOCK_URL)" python3 - <<'PY'
 import os, re
 am_local, notify_env, routes_f, secrets = (os.environ[k] for k in ("AM_LOCAL", "NOTIFY_ENV", "ROUTES", "SECRETS"))
 S = "/etc/alertmanager/secrets/"            # secrets path inside the container
@@ -307,26 +309,62 @@ if os.path.exists(notify_env):
             kv[k] = v
 has = lambda f: os.path.exists(os.path.join(secrets, f))
 
+URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+
+# Go templates for Alertmanager (plain strings: no Python formatting inside).
+DASH = ('{{ with $.CommonLabels.host }}' + URL + '/d/'
+        '{{ if eq $.CommonLabels.os "windows" }}obsidock-windows{{ else }}obsidock-host{{ end }}'
+        '?var-host={{ . }}{{ end }}')
+ICON = ('{{ if eq .Status "resolved" }}✅{{ else if eq .CommonLabels.severity "critical" }}🔴'
+        '{{ else }}🟠{{ end }}')
+WHEN = ('{{ if eq .Status "resolved" }}{{ .StartsAt.UTC.Format "Jan 2 15:04" }} → '
+        '{{ .EndsAt.UTC.Format "15:04" }} UTC{{ else }}since {{ .StartsAt.UTC.Format "Jan 2 15:04" }} UTC{{ end }}')
+
+TG_MESSAGE = (
+    ICON + ' <b>{{ .Status | toUpper }}</b> · <b>{{ .CommonLabels.alertname }}</b>'
+    '{{ if eq .Status "firing" }} ({{ .CommonLabels.severity }}){{ end }}\n'
+    '{{ with .CommonLabels.host }}🖥 <b>{{ . }}</b>\n{{ end }}'
+    '{{ range .Alerts }}\n• {{ .Annotations.summary }}\n'
+    '{{ with .Annotations.description }}  <i>{{ . }}</i>\n{{ end }}'
+    '  🕒 ' + WHEN + '\n{{ end }}'
+    + '\n' + ('{{ with .CommonLabels.host }}<a href="' + DASH + '">📊 Dashboard</a> · {{ end }}' if URL else '')
+    + '<a href="{{ .ExternalURL }}">🔔 Alertmanager</a>'
+)
+SLACK_TITLE = ICON + ' {{ .Status | toUpper }}: {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on {{ . }}{{ end }}'
+SLACK_TEXT = (
+    '{{ range .Alerts }}• *{{ .Annotations.summary }}*\n'
+    '{{ with .Annotations.description }}{{ . }}\n{{ end }}'
+    '_' + WHEN + '_\n{{ end }}'
+    '*Severity:* {{ .CommonLabels.severity }}'
+    + (' · {{ with .CommonLabels.host }}<' + DASH + '|📊 Dashboard> · {{ end }}' if URL else ' · ')
+    + '<{{ .ExternalURL }}|🔔 Alertmanager>'
+)
+SLACK_COLOR = ('{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger'
+               '{{ else }}warning{{ end }}')
+
+def yq(v):  # YAML single-quoted string
+    return "'" + v.replace("'", "''") + "'"
+
+def block(v, indent):  # YAML literal block, keeps newlines exactly
+    pad = " " * indent
+    return "|-\n" + "\n".join(pad + line if line else "" for line in v.split("\n"))
+
 def telegram(token_file, chat):
-    return f"""    telegram_configs:
-      - bot_token_file: {S}{token_file}
-        chat_id: {chat}
-        parse_mode: HTML
-        send_resolved: true
-        message: |-
-          {{{{ if eq .Status "firing" }}}}🔥 <b>FIRING</b>{{{{ else }}}}✅ <b>RESOLVED</b>{{{{ end }}}}: {{{{ .CommonLabels.alertname }}}}{{{{ with .CommonLabels.host }}}} on <b>{{{{ . }}}}</b>{{{{ end }}}}
-          {{{{ range .Alerts }}}}• {{{{ .Annotations.summary }}}}
-          {{{{ end }}}}
-"""
+    return (f"    telegram_configs:\n"
+            f"      - bot_token_file: {S}{token_file}\n"
+            f"        chat_id: {chat}\n"
+            f"        parse_mode: HTML\n"
+            f"        send_resolved: true\n"
+            f"        message: {block(TG_MESSAGE, 10)}\n")
 
 def slack(webhook_file, channel):
     ch = f'        channel: "{channel}"\n' if channel else ""
-    return f"""    slack_configs:
-      - api_url_file: {S}{webhook_file}
-        send_resolved: true
-{ch}        title: '{{{{ if eq .Status "firing" }}}}🔥 FIRING{{{{ else }}}}✅ RESOLVED{{{{ end }}}}: {{{{ .CommonLabels.alertname }}}}{{{{ with .CommonLabels.host }}}} on {{{{ . }}}}{{{{ end }}}}'
-        text: '{{{{ range .Alerts }}}}• {{{{ .Annotations.summary }}}}{{{{ "\\n" }}}}{{{{ end }}}}'
-"""
+    return (f"    slack_configs:\n"
+            f"      - api_url_file: {S}{webhook_file}\n"
+            f"        send_resolved: true\n{ch}"
+            f"        color: {yq(SLACK_COLOR)}\n"
+            f"        title: {yq(SLACK_TITLE)}\n"
+            f"        text: {block(SLACK_TEXT, 10)}\n")
 
 # default ("team") destinations
 team = ""
@@ -398,6 +436,12 @@ for name, hosts, chat, also in routes:
     if has(f"route-{name}-slack_webhook"):
         out.append(slack(f"route-{name}-slack_webhook", ""))
 open(am_local, "w").write("".join(out))
+
+# Plain copies of the templates, for `./obsidock notify preview`.
+pv = os.path.join(os.path.dirname(am_local), "preview")
+os.makedirs(pv, exist_ok=True)
+for name, text in (("telegram.tmpl", TG_MESSAGE), ("slack-title.tmpl", SLACK_TITLE), ("slack-text.tmpl", SLACK_TEXT)):
+    open(os.path.join(pv, name), "w").write(text)
 PY
 }
 
@@ -546,18 +590,43 @@ notify_status() {
   route_list
 }
 
+notify_preview() {
+  need_service alertmanager
+  local f
+  [ -f "$AM_DIR/preview/telegram.tmpl" ] || render
+  for f in telegram slack-title slack-text; do
+    [ -f "$AM_DIR/preview/$f.tmpl" ] || continue
+    echo "${c_bold}--- $f (sample data)${c_off}"
+    docker compose exec -T alertmanager amtool template render \
+      --template.text="$(cat "$AM_DIR/preview/$f.tmpl")" \
+      || die "the $f template has an error"
+    echo
+  done
+}
+
 notify_test() {
-  local host
+  local host severity=warning minutes=3
   host=$(hostname -s)
-  if [ "${1:-}" = "--host" ]; then host=$(optval --host "${2:-}"); fi
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host) host=$(optval "$1" "${2:-}"); shift 2 ;;
+      --severity) severity=$(optval "$1" "${2:-}"); shift 2 ;;
+      --minutes) minutes=$(optval "$1" "${2:-}"); shift 2 ;;
+      *) die "usage: ./obsidock notify test [--host NAME] [--severity warning|critical] [--minutes N]" ;;
+    esac
+  done
+  [[ "$severity" =~ ^(warning|critical)$ ]] || die "--severity must be warning or critical"
+  [[ "$minutes" =~ ^[0-9]+$ ]] && [ "$minutes" -ge 1 ] || die "--minutes must be a number >= 1"
   need_service alertmanager
   [ -f "$AM_LOCAL" ] || die "no notification channel is set up yet (./obsidock notify telegram|slack)"
-  local ends; ends=$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)
+  local ends; ends=$(date -u -d "+$minutes min" +%Y-%m-%dT%H:%M:%SZ)
   docker compose exec -T alertmanager amtool alert add \
-    alertname=ObsidockTest severity=warning host="$host" \
-    --annotation='summary="Test alert from obsidock. If you can read this, notifications work."' \
+    alertname=ObsidockTest severity="$severity" host="$host" \
+    --annotation='summary="Test alert from obsidock"' \
+    --annotation='description="If you can read this, notifications for this server work."' \
     --end="$ends" --alertmanager.url=http://127.0.0.1:9093/alertmanager
-  info "Test alert for host '$host' sent. It should arrive within ~30 seconds, and resolve in 5 minutes."
+  info "Test alert ($severity) for host '$host' sent: FIRING arrives in ~30 seconds,"
+  echo "    RESOLVED a few minutes after it ends ($minutes min from now)."
   echo "    Nothing arrives? Check: docker compose logs --tail=30 alertmanager"
 }
 
@@ -582,6 +651,7 @@ case "${1:-}" in
       slack) shift; notify_slack "$@" ;;
       status) notify_status ;;
       apply) render; am_reload ;;
+      preview) notify_preview ;;
       test) shift; notify_test "$@" ;;
       route)
         shift
