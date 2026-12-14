@@ -27,7 +27,7 @@ services:
   # Collector: host metrics + container metrics, pushed to Prometheus
   # ---------------------------------------------------------------------------
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.23.0
     container_name: obsidock-alloy
     restart: unless-stopped
     command:
