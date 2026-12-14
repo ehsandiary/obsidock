@@ -1,6 +1,6 @@
 # obsidock helpers. Run `make` to list targets.
 
-PROMETHEUS_IMAGE   := prom/prometheus:v3.16.0
+PROMETHEUS_IMAGE   := prom/prometheus:v3.17.0
 ALERTMANAGER_IMAGE := prom/alertmanager:v0.35.1
 ALLOY_IMAGE        := grafana/alloy:v1.22.0
 CADDY_IMAGE        := caddy:2.11.9-alpine

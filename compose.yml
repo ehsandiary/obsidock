@@ -60,7 +60,7 @@ services:
   # Metrics database
   # ---------------------------------------------------------------------------
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     container_name: obsidock-prometheus
     restart: unless-stopped
     command:
