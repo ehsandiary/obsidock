@@ -2,7 +2,7 @@
 
 PROMETHEUS_IMAGE   := prom/prometheus:v3.16.0
 ALERTMANAGER_IMAGE := prom/alertmanager:v0.35.1
-ALLOY_IMAGE        := grafana/alloy:v1.22.0
+ALLOY_IMAGE        := grafana/alloy:v1.23.0
 CADDY_IMAGE        := caddy:2.11.9-alpine
 
 .DEFAULT_GOAL := help
