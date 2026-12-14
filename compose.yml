@@ -118,7 +118,7 @@ services:
   # Dashboards
   # ---------------------------------------------------------------------------
   grafana:
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.4.0
     container_name: obsidock-grafana
     restart: unless-stopped
     environment:
